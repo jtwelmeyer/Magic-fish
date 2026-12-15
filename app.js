@@ -1,0 +1,577 @@
+// Magic fish — phone-first table. The page draws what the rules engine reports and
+// offers only the choices the engine says are legal; it never decides rules itself.
+
+const app = document.getElementById("app");
+const STEP = { untap: "Untap", upkeep: "Upkeep", draw: "Draw", main1: "Main phase 1", combatBegin: "Beginning of combat", combatDeclareAttackers: "Declare attackers", combatDeclareBlockers: "Declare blockers", combatFirstStrikeDamage: "First-strike damage", combatDamage: "Combat damage", combatEnd: "End of combat", main2: "Main phase 2", endOfTurn: "End step", cleanup: "Cleanup" };
+const ZONE_WORD = { libraryTop: "Top of library", libraryBottom: "Bottom of library", graveyard: "Graveyard", exile: "Exile", hand: "Hand" };
+
+// ---------- small DOM helper ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "disabled") el.disabled = true;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+// Turn "{2}{W}" into mana pips, leaving other text alone.
+function mana(text) {
+  const frag = document.createDocumentFragment();
+  String(text || "").split(/(\{[^}]+\})/).forEach((part) => {
+    const m = part.match(/^\{([^}]+)\}$/);
+    if (!m) { if (part) frag.append(part); return; }
+    const sym = m[1];
+    const cls = /^[WUBRG]$/.test(sym) ? sym : "";
+    frag.append(h("span", { class: "pip " + cls }, sym === "T" ? "↷" : sym));
+  });
+  return frag;
+}
+
+// A cost such as "{1}{1}{R}" reads better as "{2}{R}".
+function cost(text) {
+  const syms = (String(text || "").match(/\{[^}]+\}/g) || []).map((s) => s.slice(1, -1));
+  const generic = syms.filter((s) => /^\d+$/.test(s)).reduce((n, s) => n + Number(s), 0);
+  const rest = syms.filter((s) => !/^\d+$/.test(s));
+  return mana((generic || !rest.length ? "{" + generic + "}" : "") + rest.map((s) => "{" + s + "}").join(""));
+}
+
+// ---------- engine worker ----------
+const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+let rpcId = 0;
+const waiting = new Map();
+let onProgress = null;
+worker.onmessage = (ev) => {
+  const m = ev.data;
+  if (m.event === "progress") { if (onProgress) onProgress(m); return; }
+  const w = waiting.get(m.id);
+  if (!w) return;
+  waiting.delete(m.id);
+  m.ok ? w.resolve(m.result) : w.reject(new Error(m.error));
+};
+worker.onerror = (e) => toast("The rules engine stopped: " + (e.message || "unknown error"));
+const call = (cmd, args) => new Promise((resolve, reject) => { const id = ++rpcId; waiting.set(id, { resolve, reject }); worker.postMessage({ id, cmd, args }); });
+
+// ---------- state ----------
+let CARDS = {}, DECKS = [];
+let cur = null;          // { seat, state, prompt, over }
+let busy = false;
+let sel = null;          // working selection for the current prompt
+let selFor = -1;
+let payTried = null;     // "cardId:turn" we already tried to auto-pay
+let cantPay = new Set(); // "cardId:turn:step" the engine could not pay for
+let log = [];
+let sheet = null;        // function that renders the open sheet, or null
+let toastMsg = null;
+let artOk = true;
+let setup = loadSetup();
+let modes = [];
+let fullControl = false;
+
+function loadSetup() {
+  try { const s = JSON.parse(localStorage.getItem("magicfish.setup") || "null"); if (s && Array.isArray(s.seats)) return s; } catch (e) {}
+  return { seats: [{ deck: "Double Trigger", mode: "human" }] };
+}
+function saveSetup() { try { localStorage.setItem("magicfish.setup", JSON.stringify(setup)); } catch (e) {} }
+function toast(msg) { toastMsg = msg; render(); setTimeout(() => { if (toastMsg === msg) { toastMsg = null; render(); } }, 7000); }
+
+// ---------- setup screen ----------
+function deckLabel(d) { return `${d.name} — ${d.commanders.join(" + ")}${d.colors ? " (" + d.colors + ")" : ""}`; }
+function renderSetup(progress) {
+  const seats = setup.seats;
+  const solo = seats.length === 1;
+  return h("div", { class: "setup" },
+    h("h1", null, "Magic fish"),
+    h("p", { class: "muted", style: "margin:0" }, "Pick a deck for each seat. With one seat you goldfish against an opponent who never acts. With more, you can pilot every seat yourself."),
+    seats.map((s, i) => h("div", { class: "seat" },
+      h("h3", null, "Seat " + (i + 1)),
+      h("label", { for: "deck" + i }, "Deck",
+        h("select", { id: "deck" + i, onchange: (e) => { s.deck = e.target.value; saveSetup(); } },
+          DECKS.map((d) => h("option", { value: d.name, selected: d.name === s.deck }, deckLabel(d))))),
+      h("label", { for: "mode" + i }, "Who plays it",
+        h("select", { id: "mode" + i, onchange: (e) => { s.mode = e.target.value; saveSetup(); } },
+          [["human", "You"], ["bot", "Random bot (plays cards at random, not a real opponent)"], ["passive", "Nobody (never acts)"]]
+            .map(([v, t]) => h("option", { value: v, selected: v === s.mode }, t)))),
+      seats.length > 1 ? h("button", { class: "btn ghost", onclick: () => { seats.splice(i, 1); saveSetup(); render(); } }, "Remove this seat") : null)),
+    h("div", { class: "row" },
+      seats.length < 4 ? h("button", { class: "btn", onclick: () => { seats.push({ deck: DECKS[seats.length % DECKS.length].name, mode: "human" }); saveSetup(); render(); } }, "Add a seat") : null),
+    progress
+      ? h("div", { class: "seat" }, h("div", null, progress.text), h("div", { class: "bar" }, h("i", { style: `width:${Math.round((progress.value || 0) * 100)}%` })),
+          h("div", { class: "muted", style: "font-size:14px" }, progress.note || ""))
+      : h("button", { class: "btn gold", onclick: startGame }, solo ? "Deal a goldfish game" : "Deal the game"),
+    h("p", { class: "muted", style: "font-size:13.5px;margin:0" }, "Rules engine: Ironsmith. Card data: Scryfall. Unofficial fan project, not affiliated with Wizards of the Coast."));
+}
+
+function buildDeck(def, name) {
+  const get = (n) => CARDS[n];
+  return { name, format: "commander", cards: def.cards.map(get).filter(Boolean), sideboard: [], commanders: def.commanders.map(get).filter(Boolean) };
+}
+
+async function startGame() {
+  const chosen = setup.seats.map((s) => ({ def: DECKS.find((d) => d.name === s.deck) || DECKS[0], mode: s.mode }));
+  if (!chosen.some((c) => c.mode === "human")) { toast("Set at least one seat to “You”."); return; }
+  if (chosen.length === 1) chosen.push({ def: chosen[0].def, mode: "passive", dummy: true });
+  const names = [];
+  chosen.forEach((c) => { let n = c.dummy ? "Goldfish" : c.def.name; let k = 2; while (names.includes(n)) n = `${c.def.name} (${k++})`; names.push(n); });
+  let prog = { text: "Downloading the rules engine (21 MB, first time only per visit)…", value: 0 };
+  const show = () => { app.replaceChildren(renderSetup(prog)); };
+  onProgress = (m) => {
+    if (m.stage === "download") prog = { text: "Downloading the rules engine (21 MB)…", value: m.value };
+    else prog = { text: "Starting the engine…", value: 1 };
+    show();
+  };
+  show();
+  try {
+    await call("boot");
+    prog = { text: "Teaching the engine your cards…", value: 1, note: "The first game with a deck can take up to a minute on a phone. Later games with the same deck start at once." };
+    show();
+    const seed = Math.floor(Math.random() * 2000000000) + 1;
+    log = [];
+    modes = chosen.map((c) => c.mode);
+    await call("options", { fullControl });
+    cur = await call("start", { names, decks: chosen.map((c, i) => buildDeck(c.def, names[i])), life: 40, seed, modes: chosen.map((c) => c.mode) });
+    takeLog();
+  } catch (e) {
+    cur = null; toastMsg = String(e.message || e);
+  }
+  onProgress = null;
+  render();
+}
+function takeLog() { if (cur && cur.log && cur.log.length) log.push(...cur.log); }
+
+// ---------- answering prompts ----------
+async function answer(output, note) {
+  if (busy || !cur || !cur.prompt) return;
+  const p = cur.prompt;
+  busy = true; sheet = null; render();
+  try {
+    if (note) log.push(`Turn ${gv().turn}: ${playerName(cur.seat)} — ${note}`);
+    cur = await call("respond", { seat: cur.seat, promptId: p.promptId, type: p.input.type, output });
+    takeLog();
+  } catch (e) {
+    toastMsg = "The engine refused that: " + String(e.message || e);
+    try { cur = await call("refresh"); } catch (e2) {}
+  }
+  busy = false; render();
+}
+
+// ---------- lookups ----------
+const gv = () => cur.state.gameView;
+const me = () => "player-" + cur.seat;
+const playerName = (seat) => (gv().players[seat] || {}).name || "Seat " + (seat + 1);
+const playerById = (id) => gv().players.find((p) => p.id === id);
+function zoneCards(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); return z ? z.cards : []; }
+function zoneCount(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); return z ? z.count : 0; }
+function allVisible() { const m = new Map(); for (const z of gv().zones) for (const c of z.cards) if (c.visibility !== "hidden") m.set(c.id, c); return m; }
+function battlefieldOf(pid) { const out = []; for (const z of gv().zones) if (z.zone === "battlefield") for (const c of z.cards) if (c.visibility !== "hidden" && c.controllerId === pid) out.push(c); return out; }
+function nameOf(id) {
+  const c = allVisible().get(id); if (c) return c.identity.name;
+  const s = gv().stack.find((x) => x.id === id); if (s) return s.identity.name;
+  const p = playerById(id); if (p) return p.name;
+  return "Unknown card";
+}
+function colorClass(c) {
+  if ((c.types || []).includes("Land")) return "cL";
+  const col = c.color || "";
+  return col.length > 1 ? "cM" : col.length === 1 ? "c" + col : "";
+}
+function typeLine(c) { return [...(c.supertypes || []), ...(c.types || [])].join(" ") + ((c.subtypes || []).length ? " — " + c.subtypes.join(" ") : ""); }
+function actionsFor(cardId) {
+  const p = cur.prompt; if (!p || p.input.type !== "chooseAction") return [];
+  return p.input.actions.filter((a) => a.cardId === cardId && a.type !== "undoMana");
+}
+const isReal = (a) => a.type === "cast" || (a.type === "activateAbility" && !a.isManaAbility);
+function realActionsFor(cardId) { return actionsFor(cardId).filter(isReal);
+}
+function actionLabel(a) {
+  if (a.type === "cast") return a.label || "Cast";
+  if (a.type === "undoMana") return "Undo mana from " + nameOf(a.cardId);
+  return a.description || "Activate ability";
+}
+
+// ---------- card drawing ----------
+function tile(c, opts = {}) {
+  if (c.visibility === "hidden") return h("div", { class: "hidden-count" }, "Hidden card");
+  const acts = opts.noActs ? [] : actionsFor(c.id);
+  const tags = [];
+  if (c.tapped) tags.push(h("span", { class: "tag" }, "Tapped"));
+  if (c.isAttacking) tags.push(h("span", { class: "tag atk" }, "Attacking"));
+  if (c.summoningSick && (c.types || []).includes("Creature")) tags.push(h("span", { class: "tag" }, "Summoning sick"));
+  if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " damage"));
+  for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
+  if (c.commanderTax) tags.push(h("span", { class: "tag" }, `Tax ${c.commanderTax}`));
+  const cls = ["tile", colorClass(c), c.tapped ? "tapped" : "", acts.some((x) => isReal(x) && !cantPay.has(x.cardId + ":" + gv().turn + ":" + gv().step)) ? "can" : "", opts.selected ? "sel" : ""].join(" ");
+  return h("button", { class: cls, onclick: opts.onclick || (() => openCard(c)) },
+    h("span", { class: "nm" }, c.identity.name),
+    opts.full ? h("span", { class: "ty" }, mana(c.manaCost), c.manaCost ? " · " : "", typeLine(c)) : null,
+    opts.hand ? h("span", { class: "ty" }, mana(c.effectiveManaCost || c.manaCost), c.manaCost ? " " : "", (c.types || []).join(" ")) : null,
+    opts.full && c.text ? h("span", { class: "tx" }, mana(c.text)) : null,
+    tags.length ? h("span", { class: "tags" }, tags) : null,
+    c.power != null ? h("span", { class: "pt" }, `${c.power}/${c.toughness}`) : null);
+}
+function bigCard(c) {
+  const def = CARDS[c.identity.name];
+  const img = artOk && def && def.uris && def.uris.normal
+    ? h("img", { src: def.uris.normal, alt: "", loading: "lazy", onerror: (e) => { artOk = false; e.target.remove(); } }) : null;
+  return h("div", { class: "big " + colorClass(c), style: "border-left-color:" + ({ cW: "#e8dfae", cU: "#4f97cf", cB: "#4a4150", cR: "#cf5a3f", cG: "#4c9a5c", cM: "#c9a13a", cL: "#8a7a5c" }[colorClass(c)] || "#b9b2a0") },
+    h("div", { class: "nm" }, h("span", null, c.identity.name), h("span", { style: "white-space:nowrap" }, mana(c.effectiveManaCost || c.manaCost))),
+    h("div", { class: "ty" }, typeLine(c)),
+    c.text ? h("div", { class: "tx" }, mana(c.text)) : null,
+    c.power != null ? h("div", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
+    img);
+}
+function openCard(c) {
+  sheet = () => {
+    const acts = actionsFor(c.id);
+    return h("div", { class: "sheet" },
+      bigCard(c),
+      acts.length ? h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => answer({ type: "act", actionId: a.id }, actionLabel(a)) }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null)))
+        : h("div", { class: "muted" }, cur.prompt && cur.prompt.input.type === "chooseAction" ? "Nothing you can do with this card right now." : ""),
+      h("button", { class: "btn", onclick: closeSheet }, "Close"));
+  };
+  render();
+}
+function openList(title, cards) {
+  sheet = () => h("div", { class: "sheet" }, h("h2", null, title),
+    cards.length ? h("div", { class: "grid hand" }, cards.map((c) => tile(c, { full: true }))) : h("div", { class: "muted" }, "Empty."),
+    h("button", { class: "btn", onclick: closeSheet }, "Close"));
+  render();
+}
+function openLog() {
+  sheet = () => h("div", { class: "sheet" }, h("h2", null, "Game log"),
+    log.length ? h("div", { class: "list" }, log.slice(-80).reverse().map((l) => h("div", { class: "stackitem" }, l))) : h("div", { class: "muted" }, "Nothing has happened yet."),
+    h("button", { class: "btn", onclick: closeSheet }, "Close"));
+  render();
+}
+function openMenu() {
+  sheet = () => h("div", { class: "sheet" }, h("h2", null, "Menu"),
+    h("button", { class: "btn", onclick: openLog }, "Game log"),
+    h("button", { class: "btn" + (fullControl ? " on" : ""), onclick: async () => { fullControl = !fullControl; try { await call("options", { fullControl }); } catch (e) {} render(); } },
+      fullControl ? "Stopping at every step — tap to turn off" : "Stop at every step (for instant-speed plays)"),
+    h("div", { class: "muted", style: "font-size:14px" }, "Normally the table passes for you when there is nothing to decide, and stops in your main phases, for attacks and blocks, and when an opponent’s spell is on the stack."),
+    h("button", { class: "btn danger", onclick: () => { cur = null; sheet = null; render(); } }, "Leave this game"),
+    h("button", { class: "btn", onclick: closeSheet }, "Close"));
+  render();
+}
+function closeSheet() { sheet = null; render(); }
+
+// ---------- table ----------
+function renderTable() {
+  const g = gv(), mine = me();
+  const active = playerById(g.activePlayerId);
+  const top = h("div", { class: "top" },
+    h("div", { class: "line" },
+      h("div", { class: "where" }, `Turn ${g.turn} · ${STEP[g.step] || g.step}`),
+      h("button", { class: "btn ghost", style: "min-height:40px;padding:6px 12px", onclick: openMenu, "aria-label": "Menu" }, "Menu")),
+    h("div", { class: "chips" }, g.players.map((p) => {
+      const pool = Object.entries(p.manaPool || {}).filter(([, n]) => n > 0);
+      return h("div", { class: "chip" + (p.id === mine ? " me" : "") + (p.id === g.activePlayerId ? " turn" : "") },
+        h("div", null, p.name),
+        h("div", null, h("b", null, p.life), " life · ", zoneCount("hand", p.id), " in hand",
+          pool.length ? [" · ", pool.map(([c, n]) => [...Array(Math.min(n, 12))].map(() => h("span", { class: "pip " + c }, c)))] : null));
+    })));
+
+  const sections = [];
+  for (const p of g.players) {
+    if (p.id === mine) continue;
+    const bf = battlefieldOf(p.id);
+    if (!bf.length && modes[g.players.indexOf(p)] === "passive") continue;
+    sections.push(h("div", { class: "zone" },
+      h("h3", null, h("span", null, p.name + "’s side"), h("span", null, `${zoneCount("library", p.id)} library · ${zoneCount("graveyard", p.id)} graveyard`)),
+      bf.length ? h("div", { class: "grid" }, bf.map((c) => tile(c))) : h("div", { class: "hidden-count" }, "No permanents.")));
+  }
+  if (g.stack.length) {
+    sections.push(h("div", { class: "zone" }, h("h3", null, "Stack (top resolves first)"),
+      h("div", { class: "list" }, g.stack.slice().reverse().map((s) => h("div", { class: "stackitem" },
+        h("b", null, s.identity.name), " — ", (playerById(s.controllerId) || {}).name || "", h("div", null, mana(s.sourceAbilityText || s.text || "")))))));
+  }
+  const bf = battlefieldOf(mine);
+  const lands = bf.filter((c) => (c.types || []).includes("Land") && !(c.types || []).includes("Creature"));
+  const others = bf.filter((c) => !lands.includes(c));
+  sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your permanents"), h("span", null, others.length || "")),
+    others.length ? h("div", { class: "grid" }, others.map((c) => tile(c))) : h("div", { class: "hidden-count" }, "None yet.")));
+  sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your lands"), h("span", null, lands.length ? `${lands.filter((c) => !c.tapped).length} of ${lands.length} untapped` : "")),
+    lands.length ? h("div", { class: "grid" }, lands.map((c) => tile(c))) : h("div", { class: "hidden-count" }, "None yet.")));
+  const cmd = zoneCards("command", mine).filter((c) => c.visibility !== "hidden");
+  const gy = zoneCards("graveyard", mine).filter((c) => c.visibility !== "hidden");
+  const ex = zoneCards("exile", mine).filter((c) => c.visibility !== "hidden");
+  sections.push(h("div", { class: "zone" }, h("h3", null, "Command zone"),
+    cmd.length ? h("div", { class: "grid hand" }, cmd.map((c) => tile(c, { full: true }))) : h("div", { class: "hidden-count" }, "Empty."),
+    h("div", { class: "row", style: "margin-top:8px" },
+      h("button", { class: "btn ghost", onclick: () => openList("Your graveyard", gy) }, `Graveyard (${zoneCount("graveyard", mine)})`),
+      h("button", { class: "btn ghost", onclick: () => openList("Your exile", ex) }, `Exile (${zoneCount("exile", mine)})`),
+      h("button", { class: "btn ghost", disabled: true }, `Library (${zoneCount("library", mine)})`))));
+  const hand = zoneCards("hand", mine).filter((c) => c.visibility !== "hidden");
+  const strip = h("div", { class: "handstrip" },
+    h("div", { class: "handlabel" }, `Your hand · ${hand.length}`),
+    hand.length ? h("div", { class: "handrow", id: "handrow" }, hand.map((c) => tile(c, { hand: true }))) : h("div", { class: "muted", style: "font-size:14px;padding:0 12px 6px" }, "No cards in hand."));
+
+  return [top, h("div", { class: "table", id: "table" }, sections), strip, renderDock()];
+}
+
+// ---------- the decision dock ----------
+function ensureSel(init) { const id = cur.prompt.promptId; if (selFor !== id) { selFor = id; sel = init(); } return sel; }
+function pres(inp) { const p = inp.presentation || {}; return [h("div", { class: "ask" }, p.title || "Choose"), p.description ? h("div", { class: "sub" }, mana(p.description)) : null, p.text ? h("div", { class: "sub" }, mana(p.text)) : null]; }
+function pickRow(label, small, on, onclick) { return h("button", { class: "pick" + (on ? " on" : ""), onclick }, h("span", null, label, small ? h("small", null, small) : null), h("span", null, on ? "✓" : "")); }
+function cardSmall(id) { const c = allVisible().get(id); if (!c) return ""; const who = (playerById(c.controllerId) || {}).name || ""; return [c.power != null ? `${c.power}/${c.toughness} · ` : "", who, c.zone && c.zone !== "battlefield" ? " · " + c.zone : ""].join(""); }
+function stepper(value, min, max, onchange) {
+  return h("div", { class: "step" },
+    h("button", { class: "btn", disabled: value <= min, onclick: () => onchange(value - 1) }, "−"),
+    h("b", null, value),
+    h("button", { class: "btn", disabled: value >= max, onclick: () => onchange(value + 1) }, "+"));
+}
+function reorderList(ids, label) {
+  return h("div", { class: "list" }, ids.map((id, i) => h("div", { class: "pick" },
+    h("span", null, `${i + 1}. `, label(id)),
+    h("span", { class: "step" },
+      h("button", { class: "btn", disabled: i === 0, onclick: () => { [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]]; render(); } }, "↑"),
+      h("button", { class: "btn", disabled: i === ids.length - 1, onclick: () => { [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]]; render(); } }, "↓")))));
+}
+
+function renderDock() {
+  const cls = "dock" + (busy ? " busy" : "");
+  if (cur.over) {
+    const w = playerById(gv().winnerId);
+    return h("div", { class: cls }, h("div", { class: "ask" }, w ? `${w.name} wins.` : "The game is over."),
+      h("div", { class: "row" }, h("button", { class: "btn gold", onclick: () => { cur = null; render(); } }, "Set up another game"), h("button", { class: "btn", onclick: openLog }, "Game log")));
+  }
+  if (!cur.prompt) return h("div", { class: cls }, h("div", { class: "ask" }, "Waiting for the engine…"));
+  const inp = cur.prompt.input;
+  const who = playerName(cur.seat);
+  const head = h("div", { class: "sub" }, "Deciding: ", h("b", null, who));
+  const D = (...kids) => h("div", { class: cls }, head, kids);
+
+  switch (inp.type) {
+    case "mulligan":
+      return D(h("div", { class: "ask" }, inp.mulliganCount ? `Keep this hand? (mulligan ${inp.mulliganCount})` : "Keep this opening hand?"),
+        h("div", { class: "row" },
+          h("button", { class: "btn gold", onclick: () => answer({ type: "mulliganDecision", keep: true }, "kept a hand") }, "Keep"),
+          h("button", { class: "btn", onclick: () => answer({ type: "mulliganDecision", keep: false }, "took a mulligan") }, "Mulligan")));
+
+    case "mulliganPutBack": {
+      const s = ensureSel(() => ({ ids: [] }));
+      const toggle = (id) => { const i = s.ids.indexOf(id); if (i >= 0) s.ids.splice(i, 1); else if (s.ids.length < inp.count) s.ids.push(id); render(); };
+      return D(h("div", { class: "ask" }, `Put ${inp.count} card${inp.count > 1 ? "s" : ""} on the bottom of your library`),
+        h("div", { class: "grid hand" }, inp.cards.map((c) => tile(c, { full: true, noActs: true, selected: s.ids.includes(c.id), onclick: () => toggle(c.id) }))),
+        h("button", { class: "btn gold", disabled: s.ids.length !== inp.count, onclick: () => answer({ type: "mulliganPutBackDecision", cardIds: s.ids }) }, `Put back ${s.ids.length} of ${inp.count}`));
+    }
+
+    case "chooseAction": {
+      const g = gv();
+      const acts = inp.actions.filter(isReal);
+      const manaActs = inp.actions.filter((a) => a.type === "activateAbility" && a.isManaAbility);
+      const undo = inp.actions.filter((a) => a.type === "undoMana");
+      const s = ensureSel(() => ({ showMana: false }));
+      const myTurn = g.activePlayerId === me();
+      const stack = g.stack.length > 0;
+      const passLabel = stack ? "Let the stack resolve" : !myTurn ? "Pass" : g.step === "main1" ? "Go to combat" : g.step === "main2" ? "End turn" : "Pass";
+      const pool = Object.values((playerById(me()) || {}).manaPool || {}).reduce((x, y) => x + y, 0);
+      const sourcesLeft = new Set(manaActs.map((a) => a.cardId)).size + pool;
+      const short = (a) => {
+        if (a.type !== "cast" || /^Play /.test(a.label || "")) return false;
+        if (cantPay.has(a.cardId + ":" + g.turn + ":" + g.step)) return true;
+        const c = allVisible().get(a.cardId); if (!c) return false;
+        const syms = String(c.effectiveManaCost || c.manaCost || "").match(/\{[^}]+\}/g) || [];
+        const need = syms.reduce((n, s) => n + (/^\{\d+\}$/.test(s) ? Number(s.slice(1, -1)) : /^\{X\}$/.test(s) ? 0 : 1), 0) + (c.commanderTax || 0);
+        return need > sourcesLeft;
+      };
+      acts.sort((x, y) => short(x) - short(y));
+      const ready = acts.filter((a) => !short(a)).length;
+      return D(
+        h("div", { class: "ask" }, ready ? `You can do ${ready} thing${ready > 1 ? "s" : ""}` : "Nothing to play right now"),
+        acts.length ? h("div", { class: "acts" }, acts.map((a) => h("button", { class: short(a) ? "btn ghost" : "btn gold", title: short(a) ? "Not enough mana right now" : null, onclick: () => answer({ type: "act", actionId: a.id }, a.type === "cast" ? actionLabel(a) : nameOf(a.cardId) + ": " + actionLabel(a)) },
+          a.type === "cast" ? mana(actionLabel(a)) : [h("b", null, nameOf(a.cardId)), ": ", mana(actionLabel(a))],
+          short(a) ? h("small", { style: "display:block;font-weight:400" }, "not enough mana") : null))) : null,
+        s.showMana || undo.length ? h("div", { class: "acts" },
+          undo.map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) }, actionLabel(a))),
+          s.showMana ? manaActs.map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) }, nameOf(a.cardId), " ", (a.producedMana || []).map((m) => h("span", { class: "pip " + m.color }, m.color)))) : null) : null,
+        h("div", { class: "row" },
+          h("button", { class: "btn" + (ready ? "" : " gold"), onclick: () => answer({ type: "pass", exhaustStack: false }) }, passLabel),
+          myTurn && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "cleanup", throughCombat: true } }) }, "End turn") : null,
+          manaActs.length && !s.showMana ? h("button", { class: "btn ghost", onclick: () => { s.showMana = true; render(); } }, "Tap for mana") : null));
+    }
+
+    case "payManaCost": {
+      const failed = payTried === inp.cardId + ":" + gv().turn;
+      const sources = inp.actions;
+      if (failed && !busy && !inp.canConfirmFromPool) cantPay.add(inp.cardId + ":" + gv().turn + ":" + gv().step);
+      return D(h("div", { class: "ask" }, "Pay ", cost(inp.manaCost), " for ", inp.cardName),
+        failed ? h("div", { class: "sub", style: "color:var(--danger)" }, "Automatic payment did not find a way. Tap sources yourself, or cancel.") : null,
+        h("div", { class: "row" },
+          h("button", { class: "btn gold", onclick: () => { payTried = inp.cardId + ":" + gv().turn; answer({ type: "pay", auto: true }); } }, "Pay automatically"),
+          inp.canConfirmFromPool ? h("button", { class: "btn", onclick: () => answer({ type: "pay", auto: false }) }, "Pay from mana pool") : null,
+          h("button", { class: "btn danger", onclick: () => { payTried = null; answer({ type: "cancel" }); } }, "Cancel")),
+        sources.length ? h("div", { class: "sub" }, "Or choose sources yourself:") : null,
+        h("div", { class: "acts" }, sources.map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) },
+          a.type === "undoMana" ? "Undo " + nameOf(a.cardId) : a.type === "payLife" ? `Pay ${a.amount} life` : a.type === "useResource" || a.type === "releaseResource" ? `${a.type === "useResource" ? "Use" : "Release"} ${a.resource}: ${nameOf(a.cardId)}` : [nameOf(a.cardId), " ", (a.producedMana || []).map((m) => h("span", { class: "pip " + m.color }, m.color))]))));
+    }
+
+    case "chooseAttackers": {
+      const s = ensureSel(() => ({ on: Object.fromEntries(inp.attackers.filter((a) => a.mustAttack).map((a) => [a.attackerId, a.validTargetIds[0]])) }));
+      const label = (id) => (inp.attackTargets.find((t) => t.id === id) || {}).label || nameOf(id);
+      const n = Object.keys(s.on).length;
+      return D(h("div", { class: "ask" }, "Declare attackers"),
+        inp.attackers.length ? h("div", { class: "list" }, inp.attackers.map((a) => {
+          const on = a.attackerId in s.on;
+          return h("div", { class: "list" },
+            pickRow(nameOf(a.attackerId), cardSmall(a.attackerId) + (a.mustAttack ? " · must attack" : ""), on, () => { if (on && !a.mustAttack) delete s.on[a.attackerId]; else s.on[a.attackerId] = s.on[a.attackerId] || a.validTargetIds[0]; render(); }),
+            on && a.validTargetIds.length > 1 ? h("select", { "aria-label": "Attack target for " + nameOf(a.attackerId), onchange: (e) => { s.on[a.attackerId] = e.target.value; } },
+              a.validTargetIds.map((t) => h("option", { value: t, selected: s.on[a.attackerId] === t }, "Attack " + label(t)))) : null);
+        })) : h("div", { class: "sub" }, "You have nothing that can attack."),
+        h("div", { class: "row" },
+          h("button", { class: "btn gold", disabled: n === 0, onclick: () => answer({ type: "declareAttackers", assignments: Object.entries(s.on).map(([attackerId, targetId]) => ({ attackerId, targetId })) }, "attacked with " + Object.keys(s.on).map(nameOf).join(", ")) }, n ? `Attack with ${n}` : "Pick attackers"),
+          inp.attackers.length > 1 ? h("button", { class: "btn", onclick: () => { inp.attackers.forEach((a) => { s.on[a.attackerId] = s.on[a.attackerId] || a.validTargetIds[0]; }); render(); } }, "Select all") : null,
+          h("button", { class: "btn", disabled: inp.attackers.some((a) => a.mustAttack), onclick: () => answer({ type: "declareAttackers", assignments: [] }) }, "No attack")));
+    }
+
+    case "chooseBlockers": {
+      const s = ensureSel(() => ({ by: {} }));
+      const optionsFor = (b) => inp.attackers.filter((a) => a.validBlockerIds.includes(b));
+      return D(h("div", { class: "ask" }, "Declare blockers"),
+        inp.error ? h("div", { class: "sub", style: "color:var(--danger)" }, inp.error) : null,
+        h("div", { class: "sub" }, "Attacking: ", inp.attackers.map((a) => nameOf(a.attackerId)).join(", ")),
+        inp.availableBlockerIds.length ? h("div", { class: "list" }, inp.availableBlockerIds.map((b) => h("label", { class: "pick", for: "blk" + b },
+          h("span", null, nameOf(b), h("small", null, cardSmall(b))),
+          h("select", { id: "blk" + b, style: "width:auto;max-width:55%", onchange: (e) => { if (e.target.value) s.by[b] = e.target.value; else delete s.by[b]; render(); } },
+            h("option", { value: "" }, "Does not block"),
+            optionsFor(b).map((a) => h("option", { value: a.attackerId, selected: s.by[b] === a.attackerId }, "Blocks " + nameOf(a.attackerId))))))) : h("div", { class: "sub" }, "You have no creatures that can block."),
+        h("button", { class: "btn gold", onclick: () => answer({ type: "declareBlockers", assignments: Object.entries(s.by).map(([blockerId, attackerId]) => ({ blockerId, attackerId })) }) }, Object.keys(s.by).length ? `Block with ${Object.keys(s.by).length}` : "No blocks"));
+    }
+
+    case "chooseBoardTargets": {
+      const s = ensureSel(() => ({ ids: [] }));
+      const key = (t) => t.kind + ":" + t.id;
+      const toggle = (t) => { const k = key(t); const i = s.ids.indexOf(k); if (i >= 0) s.ids.splice(i, 1); else { if (inp.maxTargets === 1) s.ids = []; if (s.ids.length < inp.maxTargets) s.ids.push(k); } render(); };
+      const chosen = inp.candidates.filter((t) => s.ids.includes(key(t)));
+      return D(pres(inp),
+        h("div", { class: "list" }, inp.candidates.map((t) => pickRow(t.kind === "player" ? (playerById(t.id) || {}).name || "Player" : nameOf(t.id), t.kind === "player" ? "player" : t.kind === "spell" ? "spell on the stack" : cardSmall(t.id), s.ids.includes(key(t)), () => toggle(t)))),
+        h("div", { class: "row" },
+          h("button", { class: "btn gold", disabled: chosen.length < inp.minTargets, onclick: () => answer({ type: "boardTargets", chosen: chosen.map((t) => ({ kind: t.kind, id: t.id })) }, "targeted " + chosen.map((t) => t.kind === "player" ? (playerById(t.id) || {}).name : nameOf(t.id)).join(", ")) },
+            inp.minTargets === inp.maxTargets ? `Confirm ${chosen.length} of ${inp.maxTargets}` : `Confirm ${chosen.length} (${inp.minTargets}–${inp.maxTargets})`),
+          inp.cancellable ? h("button", { class: "btn danger", onclick: () => answer({ type: "cancel" }) }, "Cancel") : null));
+    }
+
+    case "chooseBoolean":
+      return D(pres(inp), h("div", { class: "row" },
+        h("button", { class: "btn gold", onclick: () => answer({ type: "decision", value: true }) }, inp.confirmLabel || "Yes"),
+        h("button", { class: "btn", onclick: () => answer({ type: "decision", value: false }) }, inp.denyLabel || "No")));
+
+    case "chooseFromSelection": {
+      if (inp.minTotal === 1 && inp.maxTotal === 1) {
+        return D(pres(inp), h("div", { class: "list" }, inp.options.map((o, i) => h("button", { class: "btn gold", style: "text-align:left", onclick: () => answer({ type: "selectionDecision", chosenIndices: [i] }, "chose " + o.label) }, mana(o.label)))));
+      }
+      const s = ensureSel(() => ({ n: inp.options.map(() => 0) }));
+      const total = s.n.reduce((a, b, i) => a + b * (inp.options[i].weight || 1), 0);
+      return D(pres(inp), h("div", { class: "sub" }, `Chosen ${total} — need ${inp.minTotal === inp.maxTotal ? inp.minTotal : inp.minTotal + " to " + inp.maxTotal}`),
+        h("div", { class: "list" }, inp.options.map((o, i) => o.canRepeat
+          ? h("div", { class: "pick" }, h("span", null, mana(o.label)), stepper(s.n[i], 0, 99, (v) => { s.n[i] = v; render(); }))
+          : pickRow(mana(o.label), null, s.n[i] > 0, () => { s.n[i] = s.n[i] ? 0 : 1; render(); }))),
+        h("button", { class: "btn gold", disabled: total < inp.minTotal || total > inp.maxTotal, onclick: () => answer({ type: "selectionDecision", chosenIndices: s.n.flatMap((k, i) => Array(k).fill(i)) }) }, "Confirm"));
+    }
+
+    case "chooseCards": {
+      const s = ensureSel(() => ({ ids: [] }));
+      const toggle = (id) => { const i = s.ids.indexOf(id); if (i >= 0) s.ids.splice(i, 1); else { if (inp.max === 1) s.ids = []; if (s.ids.length < inp.max) s.ids.push(id); } render(); };
+      return D(pres(inp), h("div", { class: "sub" }, `Pick ${inp.min === inp.max ? inp.min : inp.min + " to " + inp.max}`),
+        h("div", { class: "grid hand" }, inp.cards.map((c) => tile(c, { full: true, noActs: true, selected: s.ids.includes(c.id), onclick: () => toggle(c.id) }))),
+        h("button", { class: "btn gold", disabled: s.ids.length < inp.min, onclick: () => answer({ type: "chooseCardsDecision", chosenCardIds: s.ids }) }, `Confirm ${s.ids.length}`));
+    }
+
+    case "chooseColor": {
+      const NAME = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", C: "Colorless" };
+      if (inp.amount <= 1) return D(pres(inp), h("div", { class: "row" }, inp.validColors.map((c) => h("button", { class: "btn gold", onclick: () => answer({ type: "colorDecision", chosenColors: { [c]: 1 } }) }, h("span", { class: "pip " + c }, c), " ", NAME[c] || c))));
+      const s = ensureSel(() => ({ n: Object.fromEntries(inp.validColors.map((c) => [c, 0])) }));
+      const total = Object.values(s.n).reduce((a, b) => a + b, 0);
+      const need = inp.repeatAllowed ? inp.amount : Math.min(inp.amount, inp.validColors.length);
+      return D(pres(inp), h("div", { class: "sub" }, `Chosen ${total} of ${need}`),
+        h("div", { class: "list" }, inp.validColors.map((c) => h("div", { class: "pick" }, h("span", null, h("span", { class: "pip " + c }, c), " ", NAME[c] || c),
+          stepper(s.n[c], 0, inp.repeatAllowed ? inp.amount : 1, (v) => { s.n[c] = v; render(); })))),
+        h("button", { class: "btn gold", disabled: total !== need, onclick: () => answer({ type: "colorDecision", chosenColors: Object.fromEntries(Object.entries(s.n).filter(([, v]) => v > 0)) }) }, "Confirm"));
+    }
+
+    case "chooseNumber": {
+      const s = ensureSel(() => ({ v: inp.min }));
+      return D(pres(inp), stepper(s.v, inp.min, inp.max, (v) => { s.v = v; render(); }),
+        h("div", { class: "row" },
+          h("button", { class: "btn gold", onclick: () => answer({ type: "numberDecision", chosenNumber: s.v }) }, `Choose ${s.v}`),
+          inp.max > inp.min ? h("button", { class: "btn", onclick: () => { s.v = inp.max; render(); } }, `Most (${inp.max})`) : null));
+    }
+
+    case "scry": {
+      const s = ensureSel(() => ({ at: Object.fromEntries(inp.cards.map((c) => [c.id, 0])) }));
+      return D(pres(inp), h("div", { class: "list" }, inp.cards.map((c) => h("div", { class: "list" }, tile(c, { full: true, noActs: true }),
+        h("div", { class: "row" }, inp.zones.map((z, i) => h("button", { class: "btn" + (s.at[c.id] === i ? " on" : ""), onclick: () => { s.at[c.id] = i; render(); } }, ZONE_WORD[z] || z)))))),
+        h("button", { class: "btn gold", onclick: () => answer({ type: "scryDecision", zoneCardIds: inp.zones.map((z, i) => inp.cards.filter((c) => s.at[c.id] === i).map((c) => c.id)) }) }, "Confirm"));
+    }
+
+    case "reorder": {
+      const s = ensureSel(() => ({ ids: inp.items.map((i) => i.id) }));
+      const item = (id) => inp.items.find((i) => i.id === id);
+      return D(pres(inp), reorderList(s.ids, (id) => { const it = item(id); return [h("b", null, it.card.identity.name), it.oracle ? h("small", null, mana(it.oracle)) : null]; }),
+        h("button", { class: "btn gold", onclick: () => answer({ type: "reorderDecision", orderedIds: s.ids }) }, "Use this order"));
+    }
+
+    case "chooseDamageAssignmentOrder": {
+      const s = ensureSel(() => ({ ids: inp.blockerIds.slice() }));
+      return D(h("div", { class: "ask" }, `Order the blockers of ${nameOf(inp.attackerId)}`), h("div", { class: "sub" }, "Damage is assigned from the top down."),
+        reorderList(s.ids, (id) => nameOf(id)),
+        h("button", { class: "btn gold", onclick: () => answer({ type: "damageAssignmentOrderDecision", orderedBlockerIds: s.ids }) }, "Use this order"));
+    }
+
+    case "chooseCombatDamageAssignment": {
+      const ids = [...inp.blockerIds, ...(inp.defenderId ? [inp.defenderId] : [])];
+      const s = ensureSel(() => ({ n: Object.fromEntries(ids.map((id, i) => [id, i === 0 ? inp.totalDamage : 0])) }));
+      const total = Object.values(s.n).reduce((a, b) => a + b, 0);
+      return D(h("div", { class: "ask" }, `Assign ${inp.totalDamage} damage from ${nameOf(inp.attackerId)}`),
+        h("div", { class: "sub" }, `Assigned ${total} of ${inp.totalDamage}` + (inp.attackerHasDeathtouch ? " · deathtouch: 1 damage is lethal" : "")),
+        h("div", { class: "list" }, ids.map((id) => h("div", { class: "pick" }, h("span", null, nameOf(id), h("small", null, cardSmall(id))), stepper(s.n[id], 0, inp.totalDamage, (v) => { s.n[id] = v; render(); })))),
+        h("button", { class: "btn gold", disabled: total !== inp.totalDamage, onclick: () => answer({ type: "combatDamageAssignmentDecision", assignments: ids.filter((id) => s.n[id] > 0).map((id) => ({ assigneeId: id, damage: s.n[id] })) }) }, "Assign damage"));
+    }
+
+    case "revealCards":
+      return D(pres(inp), h("div", { class: "sub" }, `${(playerById(inp.ownerPlayerId) || {}).name || "A player"} · ${inp.zone}`),
+        h("div", { class: "grid hand" }, inp.cards.map((c) => tile(c, { full: true, noActs: true }))),
+        h("button", { class: "btn gold", onclick: () => answer({ type: "revealCardsAcknowledged" }) }, "OK"));
+
+    case "diceRolled":
+      return D(pres(inp), h("div", { class: "list" }, inp.rolls.map((r) => h("div", { class: "stackitem" }, (r.label ? r.label + ": " : "") + `d${inp.sides} → ` + r.finalResults.join(", ")))),
+        h("button", { class: "btn gold", onclick: () => answer({ type: "diceRolledAcknowledged" }) }, "OK"));
+  }
+  return D(h("div", { class: "ask" }, "The engine asked for something this app cannot show yet"), h("div", { class: "sub" }, inp.type),
+    h("button", { class: "btn danger", onclick: () => { cur = null; render(); } }, "Leave this game"));
+}
+
+// ---------- render ----------
+function render() {
+  const table = document.getElementById("table");
+  const scroll = table ? table.scrollTop : 0;
+  const hr = document.getElementById("handrow");
+  const hscroll = hr ? hr.scrollLeft : 0;
+  const kids = cur ? renderTable() : [renderSetup(null)];
+  if (sheet) kids.push(h("div", { class: "veil", onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
+  if (toastMsg) kids.push(h("div", { class: "toast", role: "alert", onclick: () => { toastMsg = null; render(); } }, toastMsg));
+  app.replaceChildren(...kids);
+  const t2 = document.getElementById("table");
+  if (t2) t2.scrollTop = scroll;
+  const hr2 = document.getElementById("handrow");
+  if (hr2) hr2.scrollLeft = hscroll;
+}
+
+async function main() {
+  app.replaceChildren(h("div", { class: "setup" }, h("h1", null, "Magic fish"), h("p", { class: "muted" }, "Loading your decks…")));
+  try {
+    const [decks, cards] = await Promise.all([fetch("./data/decks.json").then((r) => r.json()), fetch("./data/cards.json").then((r) => r.json())]);
+    DECKS = decks; CARDS = cards;
+    if (!DECKS.find((d) => d.name === setup.seats[0].deck)) setup = { seats: [{ deck: DECKS[0].name, mode: "human" }] };
+  } catch (e) {
+    toastMsg = "Could not load the deck data: " + e.message;
+  }
+  render();
+}
+main();
