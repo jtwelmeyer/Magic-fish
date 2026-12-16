@@ -46,11 +46,11 @@ h1,h2,h3{font-family:var(--display);font-weight:700;margin:0;text-wrap:balance;l
 .pip{display:inline-flex;align-items:center;justify-content:center;min-width:1.25em;height:1.25em;padding:0 .2em;border-radius:1em;font-size:.82em;font-weight:700;vertical-align:-.12em;margin:0 .05em;border:1px solid rgba(0,0,0,.35);color:#1b1b1b;background:#cfc9bb}
 .pip.W{background:#f8f1cf}.pip.U{background:#8fc6ee}.pip.B{background:#111;color:#fff;border-color:#000}.pip.R{background:#ee8f77}.pip.G{background:#8fcf9b}
 .cmbrow{gap:8px}
-.cslot{flex:0 0 86px;display:flex;flex-direction:column;gap:3px;min-height:0}
+.cslot{flex:0 0 86px;width:86px;min-width:0;display:flex;flex-direction:column;gap:3px;min-height:0}
 .cmbrow.down .cslot{flex-direction:column-reverse}
 .cslot.last{margin-right:10px;padding-right:10px;border-right:2px dashed #3d5a4c}
 .cslot .mini{flex:1 1 auto;min-height:0}
-.cchip{flex:0 0 auto;background:var(--cc);color:#111;font-size:11px;font-weight:700;border-radius:6px;padding:1px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:16px}
+.cchip{flex:0 0 auto;max-width:100%;background:var(--cc);color:#111;font-size:11px;font-weight:700;border-radius:6px;padding:1px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:16px}
 .cchip.none{background:transparent}
 .cbar{position:absolute;left:6px;right:6px;bottom:6px;z-index:6;background:var(--felt-2);border:2px solid var(--gold);border-radius:14px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;box-shadow:0 -6px 24px rgba(0,0,0,.5)}
 .cbar .ask{font-size:16px}
