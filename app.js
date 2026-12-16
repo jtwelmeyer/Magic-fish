@@ -74,7 +74,8 @@ let toastMsg = null;
 let artOk = true;
 let setup = loadSetup();
 let modes = [];
-let handOrder = [];      // your own left-to-right order of the hand
+let handOrder = [];
+let mullAgain = false; // "Mulligan again" pressed during a put-back: answer the next keep/mulligan with mulligan      // your own left-to-right order of the hand
 let tray = null;         // open battlefield tray: { pid, kind: "group"|"zone", key, fresh, shown }
 let sheetIdx = 0;        // which hand card the large view shows
 let sheetOrder = null;   // hand card ids, frozen while the large view is open
@@ -688,7 +689,8 @@ function renderTabs() {
   const g = gv();
   const myself = playerById(me()) || {};
   const opening = cur.prompt && /^mulligan/.test(cur.prompt.input.type);
-  const where = h("div", { class: "where" }, `T${turnsOf(g.activePlayerId) || 1} · ${opening ? "Opening hand" : STEP_SHORT[g.step] || g.step}`, pool(myself));
+  const mc = opening ? (cur.prompt.input.mulliganCount != null ? cur.prompt.input.mulliganCount : null) : null;
+  const where = h("div", { class: "where" }, `T${turnsOf(g.activePlayerId) || 1} · ${opening ? "Opening hand" + (mc ? ` · mulligan ${mc}` : "") : STEP_SHORT[g.step] || g.step}`, pool(myself));
   function pool(p) { return Object.entries(p.manaPool || {}).filter(([, n]) => n > 0).map(([c, n]) => [...Array(Math.min(n, 9))].map(() => h("span", { class: "pip " + c }, c))); }
   const cls = "tabs" + (busy ? " busy" : "");
   if (cur.over) {
@@ -1752,6 +1754,7 @@ function renderDock() {
 
   switch (inp.type) {
     case "mulligan":
+      if (mullAgain) { mullAgain = false; setTimeout(() => answer({ type: "mulliganDecision", keep: false }, "took a mulligan"), 0); return D(h("div", { class: "muted" }, "Shuffling…")); }
       return D(artGrid(sortedHand(), openHand),
         h("div", { class: "row" },
           h("button", { class: "btn gold", onclick: () => answer({ type: "mulliganDecision", keep: true }, "kept a hand") }, "Keep"),
@@ -1762,7 +1765,11 @@ function renderDock() {
       const toggle = (id) => { const i = s.ids.indexOf(id); if (i >= 0) s.ids.splice(i, 1); else if (s.ids.length < inp.count) s.ids.push(id); render(); };
       return D(
         h("div", { class: "artgrid" }, inp.cards.map((c) => artTile(c, () => toggle(c.id), s.ids.includes(c.id) ? "sel" : ""))),
-        h("button", { class: "btn gold", disabled: s.ids.length !== inp.count, onclick: () => answer({ type: "mulliganPutBackDecision", cardIds: s.ids }) }, `Put back ${s.ids.length} of ${inp.count}`));
+        h("div", { class: "row" },
+          h("button", { class: "btn gold", disabled: s.ids.length !== inp.count, onclick: () => answer({ type: "mulliganPutBackDecision", cardIds: s.ids }) }, `Put back ${s.ids.length} of ${inp.count}`),
+          // The engine asks for the bottom cards before the next keep-or-mulligan choice. To mulligan
+          // again, any cards will do: the whole hand is shuffled away, so pick them and go straight on.
+          inp.cards.length - inp.count > 0 ? h("button", { class: "btn", onclick: () => { mullAgain = true; answer({ type: "mulliganPutBackDecision", cardIds: inp.cards.slice(0, inp.count).map((c) => c.id) }, "took another mulligan"); } }, "Mulligan again") : null));
     }
 
     case "chooseAction": {
@@ -1915,6 +1922,8 @@ function renderDock() {
     }
 
     case "reorder": {
+      // Bottom order of cards put back during "Mulligan again" doesn't matter: the hand is shuffled away.
+      if (mullAgain && /bottom of your library/i.test((inp.presentation || {}).description || "")) { setTimeout(() => answer({ type: "reorderDecision", orderedIds: inp.items.map((x) => x.id) }), 0); return D(h("div", { class: "muted" }, "Shuffling…")); }
       const s = ensureSel(() => ({ ids: inp.items.map((i) => i.id) }));
       const item = (id) => inp.items.find((i) => i.id === id);
       return D(pres(inp), reorderList(s.ids, (id) => { const it = item(id); return [h("b", null, it.card.identity.name), it.oracle ? h("small", null, mana(it.oracle)) : null]; }),
