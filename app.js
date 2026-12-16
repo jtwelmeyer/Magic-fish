@@ -1099,6 +1099,24 @@ function quickFilters() {
     [...(ci || "C"), ...(ci ? ["C"] : [])].map((x) => h("button", { class: "cf" + (devFilter.colors.has(x) ? " on" : ""), "aria-label": "Colour " + x, onclick: () => flip(devFilter.colors, x) }, h("span", { class: "pip " + x }, x))),
     QTYPES.map(([t, s]) => h("button", { class: "cf tq" + (devFilter.types.has(t) ? " on" : ""), "aria-label": t, onclick: () => flip(devFilter.types, t) }, s)));
 }
+// Swap lab role table: live counts now vs. after the swaps, the chance of seeing one by turn 4,
+// and your ▲▼ intent. A change that goes your way turns green; against it, orange.
+function labRoles() {
+  const { def } = devDeck(); const a = def.cards, b = swappedList();
+  const cnt = (list, k) => list.filter((n) => hasRole(n, k)).length;
+  const iv = (k, v, sym) => h("button", { class: "iv" + (intentOf(k) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Want more " : "Want fewer ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); devTab = "lab"; render(); } }, sym);
+  const row = ([k, label]) => {
+    const A = cnt(a, k), B = cnt(b, k), d = B - A, want = intentOf(k);
+    const pa = atLeastOne(a.length, A, 10), pb = atLeastOne(b.length, B, 10);
+    const cls = !d ? "" : want === 0 ? "" : Math.sign(d) === want ? "up" : "down";
+    const miss = want !== 0 && !d ? " want" : "";
+    return h("tr", { class: (A || B ? "" : "none") + miss, onclick: () => { devFilter.tags.clear(); devFilter.tags.add(k); benchQuery = null; devTab = "odds"; render(); } },
+      h("td", null, label), h("td", null, A), h("td", { class: cls }, B, d ? h("small", null, ` ${d > 0 ? "+" : ""}${d}`) : null),
+      h("td", { class: cls }, pct(pb), Math.round((pb - pa) * 100) ? h("small", null, ` ${pb > pa ? "+" : ""}${Math.round((pb - pa) * 100)}`) : null),
+      h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼")));
+  };
+  return h("table", { class: "odds labroles" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "Swapped"), h("th", null, "By T4"), h("th", null, "")), [...ROLE, ...ROLE2].map(row));
+}
 function benchView() {
   const { def } = devDeck(); const sw = swapOf();
   const tags = [...devFilter.tags];
@@ -1157,7 +1175,7 @@ function devPanel() {
     const stale = compare && (compare.deck !== devDeck().name || compare.out.join("|") !== sw.out.join("|") || compare.in.join("|") !== sw.in.join("|"));
     const chips = (list, rm) => list.map((n) => h("button", { class: "chip", onclick: () => { toggleIn(list, n); render(); } }, n, " ✕"));
     const table = compare && compare.deck === devDeck().name ? h("table", { class: "cmp" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "Swapped"), h("th", null, "Δ")),
-      Object.keys(compare.A).map((k) => {
+      Object.keys(compare.A).filter((k) => ![...ROLE, ...ROLE2].some((r) => r[1] === k)).map((k) => {
         const a = compare.A[k], b = compare.B[k], d = b - a;
         const good = Math.abs(d) < 1e-9 || NEUTRAL.has(k) ? "" : (d > 0) !== LOWER_IS_BETTER.has(k) ? "up" : "down";
         const dTxt = Math.abs(d) < 1e-9 ? "—" : PCT.has(k) ? (d > 0 ? "+" : "") + Math.round(d * 100) + " pts" : (d > 0 ? "+" : "") + (Number.isInteger(d) ? d : d.toFixed(2));
@@ -1168,6 +1186,7 @@ function devPanel() {
       h("div", { class: "swaprow" }, h("div", { class: "swapcol" }, h("div", { class: "striphead" }, h("b", null, "Out"), h("span", null, sw.out.length), h("button", { class: "tagadd", "aria-label": "Choose cards to take out", onclick: pickOut }, "+")), h("div", { class: "chips" }, chips(sw.out))),
         h("div", { class: "swapcol" }, h("div", { class: "striphead" }, h("b", null, "In"), h("span", null, sw.in.length), h("button", { class: "tagadd", "aria-label": "Choose cards to bring in", onclick: pickIn }, "+")), h("div", { class: "chips" }, chips(sw.in)))),
       diff ? h("div", { class: "devsub" + (Math.abs(diff) > 3 ? " warnline" : "") }, `Deck would be ${99 + diff} cards` + (Math.abs(diff) > 3 ? " — keep within 3 of 99 to compare" : " — results are approximate")) : null,
+      labRoles(),
       curve, table,
       stale ? h("div", { class: "devsub" }, "Swaps changed since this run") : null];
   }
