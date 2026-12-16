@@ -74,7 +74,9 @@ let toastMsg = null;
 let artOk = true;
 let setup = loadSetup();
 let modes = [];
-let plans = {};          // hand card id -> your turn number you plan to cast it
+let handOrder = [];      // your own left-to-right order of the hand
+let tray = null;         // open battlefield tray: { pid, kind: "group"|"zone", key, fresh, shown }
+let zoneMemo = null;     // last seen library/graveyard per player, to spot milling
 let sheetIdx = 0;        // which hand card the large view shows
 let sheetOrder = null;   // hand card ids, frozen while the large view is open
 let votedNow = {};       // card id -> "up"|"down" for this turn, so a second tap undoes
@@ -92,7 +94,7 @@ function saveVotes() { try { localStorage.setItem("magicfish.votes", JSON.string
 function saveGame() {
   try {
     if (!saved) { localStorage.removeItem("magicfish.game"); return; }
-    localStorage.setItem("magicfish.game", JSON.stringify({ ...saved, plans, log: log.slice(-200), votedNow }));
+    localStorage.setItem("magicfish.game", JSON.stringify({ ...saved, handOrder, log: log.slice(-200), votedNow }));
   } catch (e) {}
 }
 function loadGame() { try { return JSON.parse(localStorage.getItem("magicfish.game") || "null"); } catch (e) { return null; } }
@@ -150,7 +152,7 @@ async function startGame() {
     log = [];
     modes = chosen.map((c) => c.mode);
     deckOf = chosen.map((c) => c.def.name);
-    plans = {}; votedNow = {}; sheetIdx = 0;
+    handOrder = []; tray = null; zoneMemo = null; votedNow = {}; sheetIdx = 0;
     await call("options", { fullControl });
     cur = await call("start", { names, decks: chosen.map((c, i) => buildDeck(c.def, names[i])), life: 40, seed, modes: chosen.map((c) => c.mode) });
     saved = { start: { names, deckNames: deckOf, life: 40, seed, modes }, fullControl, events: [] };
@@ -178,7 +180,7 @@ async function resumeGame(g) {
     const res = await call("replay", { start: { names: st.names, decks: defs.map((d, i) => buildDeck(d, st.names[i])), life: st.life, seed: st.seed, modes: st.modes }, fullControl: g.fullControl, events: g.events });
     for (const ev of g.events) if (ev.opt) fullControl = !!ev.opt.fullControl;
     cur = res; saved = { start: st, fullControl: g.fullControl, events: g.events.slice(0, res.replayed) };
-    plans = g.plans || {}; log = g.log || []; votedNow = g.votedNow || {}; sheetIdx = 0;
+    handOrder = g.handOrder || []; tray = null; zoneMemo = null; log = g.log || []; votedNow = g.votedNow || {}; sheetIdx = 0;
     if (res.diverged) toastMsg = "The saved game could only be partly restored.";
     saveGame();
   } catch (e) {
@@ -250,23 +252,30 @@ function costOf(c) {
   return syms.reduce((n, s) => n + (/^\{\d+\}$/.test(s) ? Number(s.slice(1, -1)) : /^\{X\}$/.test(s) ? 0 : 1), 0);
 }
 const isLand = (c) => (c.types || []).includes("Land");
-// Left to right: unplanned cards from most to least expensive, lands, then planned cards
-// from latest to soonest, so the cards you mean to play next sit under your thumb.
+// Left to right: your own order. New cards slot in by default: spells from most to least
+// expensive, then lands, so the cheap plays sit under your thumb. You can move any card.
+function handCmp(x, y) {
+  const k = (c) => (isLand(c) ? [1, 0] : [0, -costOf(c)]);
+  const a = k(x), b = k(y);
+  return a[0] - b[0] || a[1] - b[1] || x.identity.name.localeCompare(y.identity.name);
+}
 function sortedHand() {
   const hand = zoneCards("hand", me()).filter((c) => c.visibility !== "hidden");
-  for (const id of Object.keys(plans)) if (!hand.some((c) => c.id === id)) delete plans[id];
-  const key = (c) => {
-    const p = plans[c.id];
-    if (p != null) return [2, -p, 0];
-    if (isLand(c)) return [1, 0, 0];
-    return [0, -costOf(c), 0];
-  };
-  return hand.slice().sort((x, y) => { const a = key(x), b = key(y); return a[0] - b[0] || a[1] - b[1] || x.identity.name.localeCompare(y.identity.name); });
+  const byId = new Map(hand.map((c) => [c.id, c]));
+  handOrder = handOrder.filter((id) => byId.has(id));
+  for (const c of hand.filter((c) => !handOrder.includes(c.id)).sort(handCmp)) {
+    const at = handOrder.findIndex((id) => handCmp(byId.get(id), c) > 0);
+    if (at < 0) handOrder.push(c.id); else handOrder.splice(at, 0, c.id);
+  }
+  return handOrder.map((id) => byId.get(id));
 }
-function planTag(c) {
-  const p = plans[c.id]; if (p == null) return null;
-  const overdue = p < planBase();
-  return h("span", { class: "tag" + (overdue ? " bad" : " plan") }, overdue ? "Overdue" : "Turn " + p);
+function moveInHand(id, d) {
+  sortedHand();
+  const i = handOrder.indexOf(id), j = i + d;
+  if (i < 0 || j < 0 || j >= handOrder.length) return;
+  [handOrder[i], handOrder[j]] = [handOrder[j], handOrder[i]];
+  if (sheetOrder) { sheetOrder = handOrder.slice(); sheetIdx = j; }
+  saveGame(); render();
 }
 function availableMana() {
   const p = cur.prompt;
@@ -297,16 +306,10 @@ async function exportVotes() {
 function voteBar(c) {
   const t = voteTally(c.identity.name);
   const mine = votedNow[c.id + ":" + turnsOf(me())];
-  return h("div", { class: "votes" },
-    h("button", { class: "btn" + (mine && mine.dir === "up" ? " on" : ""), "aria-label": "Vote up", onclick: () => vote(c, "up") }, "▲ ", t.up),
-    h("button", { class: "btn" + (mine && mine.dir === "down" ? " on" : ""), "aria-label": "Vote down", onclick: () => vote(c, "down") }, "▼ ", t.down),
-    t.waiting ? h("span", { class: "muted", style: "font-size:13px" }, `${t.waiting} while waiting on mana`) : null);
-}
-function planBar(c) {
-  const base = planBase();
-  const opts = [["This turn", base], ["Next", base + 1], ["+2", base + 2], ["+3", base + 3], ["None", null]];
-  return h("div", { class: "plans" }, h("span", { class: "muted" }, "Plan"),
-    opts.map(([label, t]) => h("button", { class: "btn" + ((plans[c.id] ?? null) === t ? " on" : ""), onclick: () => { if (t == null) delete plans[c.id]; else plans[c.id] = t; render(); } }, label)));
+  return h("div", { class: "votes side" },
+    h("button", { class: "btn" + (mine && mine.dir === "up" ? " on" : ""), "aria-label": "Vote up", onclick: () => vote(c, "up") }, "▲", h("small", null, t.up)),
+    h("button", { class: "btn" + (mine && mine.dir === "down" ? " on" : ""), "aria-label": "Vote down", onclick: () => vote(c, "down") }, "▼", h("small", null, t.down)),
+    t.waiting ? h("span", { class: "muted", title: "Up-votes while waiting on mana" }, "⏳" + t.waiting) : null);
 }
 
 // Colors of mana a land can make, from its rules text and basic land types.
@@ -338,7 +341,6 @@ function tile(c, opts = {}) {
   if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " damage"));
   for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
   if (c.commanderTax) tags.push(h("span", { class: "tag" }, `Tax ${c.commanderTax}`));
-  if (opts.hand) { const p = planTag(c); if (p) tags.push(p); }
   const cls = ["tile", colorClass(c), c.tapped ? "tapped" : "", acts.some((x) => isReal(x) && !cantPay.has(x.cardId + ":" + gv().turn + ":" + gv().step)) ? "can" : "", opts.selected ? "sel" : ""].join(" ");
   return h("button", { class: cls, onclick: opts.onclick || (() => openCard(c)) },
     h("span", { class: "nm" }, c.identity.name),
@@ -389,7 +391,7 @@ function whyNot(c) {
 }
 function openCard(c) {
   sheetKind = "sheet";
-  sheet = () => h("div", { class: "sheet" }, cardActions(c), bigCard(c), voteBar(c),
+  sheet = () => h("div", { class: "sheet" }, cardActions(c), h("div", { class: "bigwrap" }, bigCard(c), voteBar(c)),
     h("button", { class: "btn", onclick: closeSheet }, "Close"));
   render();
 }
@@ -408,11 +410,25 @@ function openCarousel(getCards, i, isHand) {
     if (!cards.length) return h("div", { class: "sheet" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
     sheetIdx = Math.min(sheetIdx, cards.length - 1);
     return h("div", { class: "sheet", style: "padding-left:0;padding-right:0" },
-      h("div", { class: "carousel", id: "carousel", onscroll: (e) => { const el = e.currentTarget; sheetIdx = Math.round(el.scrollLeft / el.clientWidth); const n = document.getElementById("cpos"); if (n) n.textContent = `${sheetIdx + 1} of ${cards.length}`; } },
-        cards.map((c) => h("div", { class: "slide" }, cardActions(c), isHand ? planBar(c) : null, bigCard(c), voteBar(c)))),
+      h("div", { class: "carousel", id: "carousel", ontouchstart: swipeStart, ontouchend: swipeEnd },
+        cards.map((c, i) => h("div", { class: "slide" }, cardActions(c), isHand ? moveBar(c, i, cards.length) : null, h("div", { class: "bigwrap" }, bigCard(c), voteBar(c))))),
       h("div", { style: "padding:0 16px" }, h("button", { class: "btn", style: "width:100%", onclick: closeSheet }, "Close")));
   };
   render();
+}
+// Swipe is read by hand: a scrolling card inside a scrolling row confuses iPhone gestures.
+let swipe0 = null;
+function swipeStart(e) { const t = e.touches[0]; swipe0 = { x: t.clientX, y: t.clientY }; }
+function swipeEnd(e) {
+  if (!swipe0) return; const t = e.changedTouches[0];
+  const dx = t.clientX - swipe0.x, dy = t.clientY - swipe0.y; swipe0 = null;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > 1.3 * Math.abs(dy)) slide(dx < 0 ? 1 : -1);
+}
+function moveBar(c, i, n) {
+  return h("div", { class: "movebar" },
+    h("button", { class: "btn", "aria-label": "Move card left in hand", disabled: i === 0, onclick: () => moveInHand(c.id, -1) }, "‹"),
+    h("span", { class: "muted" }, `${i + 1} of ${n}`),
+    h("button", { class: "btn", "aria-label": "Move card right in hand", disabled: i === n - 1, onclick: () => moveInHand(c.id, 1) }, "›"));
 }
 function slide(d) {
   const el = document.getElementById("carousel"); if (!el) return;
@@ -483,7 +499,7 @@ function half(pid, mirrored) {
   const lrail = h("div", { class: "lrail" }, rows.map((k) => {
     const cards = groupCards(pid, k);
     const live = mineSide && cards.some(canAct);
-    return h("button", { class: "zbtn" + (live ? " can" : ""), onclick: () => openGroup(pid, k, 0) }, h("span", { class: "zl" }, GROUPS[k].short), h("b", null, cards.length));
+    return h("button", { class: "zbtn" + (live ? " can" : "") + (trayIs(pid, "group", k) ? " open" : ""), onclick: () => toggleTray(pid, "group", k) }, h("span", { class: "zl" }, GROUPS[k].short), h("b", null, cards.length));
   }));
   const field = h("div", { class: "field" }, rows.map((k) => {
     const cards = groupCards(pid, k);
@@ -492,9 +508,53 @@ function half(pid, mirrored) {
   }));
   const rrail = h("div", { class: "rrail" }, zones.map((z) => {
     const live = mineSide && zoneActs(z).length > 0;
-    return h("button", { class: "zbtn" + (live ? " can" : ""), onclick: () => openZone(z, pid) }, h("span", { class: "zl" }, ZONES[z]), h("b", null, zoneCount(z, pid)));
+    return h("button", { class: "zbtn" + (live ? " can" : "") + (trayIs(pid, "zone", z) ? " open" : ""), onclick: () => toggleTray(pid, "zone", z) }, h("span", { class: "zl" }, ZONES[z]), h("b", null, zoneCount(z, pid)));
   }));
-  return h("div", { class: "half" + (mirrored ? " opp" : " mine") }, lrail, field, rrail);
+  return h("div", { class: "half" + (mirrored ? " opp" : " mine") }, lrail, field, rrail, tray && tray.pid === pid ? renderTray() : null);
+}
+// A tab opens a tray that runs from its own side across the field, stopping short of the other rail.
+const trayIs = (pid, kind, key) => !!tray && tray.pid === pid && tray.kind === kind && tray.key === key;
+function toggleTray(pid, kind, key) { tray = trayIs(pid, kind, key) ? null : { pid, kind, key }; render(); }
+function trayCards(t = tray) {
+  if (!t) return [];
+  if (t.kind === "group") return groupCards(t.pid, t.key);
+  const cards = zoneCards(t.key, t.pid).filter((c) => c.visibility !== "hidden");
+  return t.fresh ? cards.filter((c) => !t.fresh.has(c.id) || t.fresh.get(c.id) < t.shown) : cards;
+}
+function renderTray() {
+  const t = tray, cards = trayCards();
+  const total = t.kind === "group" ? cards.length : zoneCount(t.key, t.pid);
+  const hidden = t.kind === "zone" ? total - zoneCards(t.key, t.pid).filter((c) => c.visibility !== "hidden").length : 0;
+  const title = t.kind === "group" ? GROUPS[t.key].label : ZONE_NAME[t.key];
+  const fresh = (c) => t.fresh && t.fresh.has(c.id);
+  return h("div", { class: "tray " + (t.kind === "group" ? "fromL" : "fromR") },
+    h("div", { class: "trayhead" }, h("b", null, `${title} · ${total}`), t.fresh ? h("span", { class: "muted" }, ` · ${t.fresh.size} milled`) : null,
+      h("button", { class: "btn ghost", "aria-label": "Close", onclick: () => { tray = null; render(); } }, "✕")),
+    h("div", { class: "trayrow", id: "trayrow" },
+      cards.map((c, i) => h("div", { class: "trayitem" + (fresh(c) ? " fresh" : "") }, tile(c, { full: true, onclick: () => openCarousel(() => trayCards(t), i, false) }))),
+      hidden > 0 ? h("div", { class: "facedown" }, `${hidden} face down`) : null,
+      !total ? h("span", { class: "empty" }, "Empty") : null));
+}
+// Milling: cards leaving a library for the graveyard open that graveyard and land one at a time.
+function watchMill() {
+  if (!cur || !cur.state) return;
+  const now = {};
+  for (const p of gv().players) now[p.id] = { lib: zoneCount("library", p.id), grave: zoneCards("graveyard", p.id).map((c) => c.id) };
+  const before = zoneMemo; zoneMemo = now;
+  if (!before) return;
+  for (const [pid, z] of Object.entries(now)) {
+    const b = before[pid]; if (!b) continue;
+    const added = z.grave.filter((id) => !b.grave.includes(id));
+    const milled = Math.min(added.length, b.lib - z.lib);
+    if (milled > 0) {
+      const ids = added.slice(-milled);
+      tray = { pid, kind: "zone", key: "graveyard", fresh: new Map(ids.map((id, i) => [id, i])), shown: 0 };
+      const mine = tray;
+      const tick = () => { if (tray !== mine) return; mine.shown++; render(); const r = document.getElementById("trayrow"); if (r) r.scrollLeft = r.scrollWidth; if (mine.shown < ids.length) setTimeout(tick, 320); };
+      setTimeout(tick, 250);
+      return;
+    }
+  }
 }
 
 function renderTable() {
@@ -845,13 +905,16 @@ function renderDock() {
 }
 
 // ---------- render ----------
+let lastState = null;
 function render() {
   const table = document.getElementById("table");
   const scroll = table ? table.scrollTop : 0;
   const hr = document.getElementById("handrow");
   const hFromRight = hr ? hr.scrollWidth - hr.clientWidth - hr.scrollLeft : 0;
   const rowScroll = {};
+  const tr = document.getElementById("trayrow"); const trScroll = tr ? tr.scrollLeft : 0;
   document.querySelectorAll(".frow").forEach((r) => { rowScroll[r.id] = r.scrollLeft; });
+  if (cur && cur.state !== lastState) { lastState = cur.state; watchMill(); }
   const kids = cur ? renderTable() : [renderSetup(null)];
   if (sheet) kids.push(h("div", { class: "veil" + (sheetKind === "fly" ? " side" : ""), onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
   if (toastMsg) kids.push(h("div", { class: "toast", role: "alert", onclick: () => { toastMsg = null; render(); } }, toastMsg));
@@ -861,6 +924,7 @@ function render() {
   const hr2 = document.getElementById("handrow");
   if (hr2) hr2.scrollLeft = hr2.scrollWidth - hr2.clientWidth - hFromRight;
   document.querySelectorAll(".frow").forEach((r) => { if (r.id in rowScroll) r.scrollLeft = rowScroll[r.id]; });
+  const tr2 = document.getElementById("trayrow"); if (tr2) tr2.scrollLeft = tray && tray.fresh ? tr2.scrollWidth : trScroll;
   const car2 = document.getElementById("carousel");
   if (car2) { car2.style.scrollBehavior = "auto"; car2.scrollLeft = sheetIdx * car2.clientWidth; car2.style.scrollBehavior = ""; }
 }

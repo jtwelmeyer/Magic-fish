@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Alegreya+SC:wght@500;700&family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
 <style>
-:root{
+:root{--pick:#46c2ff;
   /* One world: a card table at night. Parchment cards on dark felt; gold means "you can act on this". */
   --felt:#13201c; --felt-2:#1b2c27; --felt-3:#24392f; --line:#33503f;
   --ink:#ece6d6; --muted:#9fb3a8;
@@ -86,7 +86,7 @@ select{font:inherit;font-size:17px;min-height:48px;border-radius:10px;border:1.5
 .tag.bad{background:#e9b3a7}.tag.atk{background:#f2b53c}.tag.plan{background:#2a1e02;color:#f2b53c}
 .tile.tapped{opacity:.62}
 .tile.can{border-color:var(--gold);box-shadow:0 0 0 2px var(--gold),0 0 14px rgba(242,181,60,.55)}
-.tile.sel{border-color:#fff;box-shadow:0 0 0 3px #fff}
+.tile.sel,.mini.sel{border:4px solid var(--pick);box-shadow:0 0 0 3px #0b1210,0 0 0 6px var(--pick)}
 .tile.cW{border-left-color:#e8dfae}.tile.cU{border-left-color:#4f97cf}.tile.cB{border-left-color:#4a4150}.tile.cR{border-left-color:#cf5a3f}.tile.cG{border-left-color:#4c9a5c}.tile.cM{border-left-color:#c9a13a}.tile.cL{border-left-color:#8a7a5c}
 .handstrip{flex:0 0 auto;min-width:0;border-top:1px solid var(--line);background:var(--felt)}
 .handlabel{font-family:var(--display);font-size:14px;color:var(--muted);padding:6px 12px 2px}
@@ -97,12 +97,37 @@ select{font:inherit;font-size:17px;min-height:48px;border-radius:10px;border:1.5
 .veil.side{align-items:stretch;justify-content:flex-end}
 .fly{background:var(--felt-2);border-left:2px solid var(--line);width:min(88vw,380px);height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:calc(12px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
 .fly .line{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.carousel{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior:contain;scroll-behavior:smooth}
+.carousel{display:flex;overflow:hidden;scroll-behavior:smooth;touch-action:pan-y}
 .carousel{flex:1 1 auto;min-height:0}
-.slide{flex:0 0 100%;min-width:0;scroll-snap-align:center;display:flex;flex-direction:column;gap:10px;padding:0 16px 4px;overflow-y:auto;overscroll-behavior:contain;max-height:100%}
+.slide{flex:0 0 100%;min-width:0;display:flex;flex-direction:column;gap:10px;padding:0 16px 4px;overflow-x:hidden;overflow-y:auto;max-height:100%;touch-action:pan-y}
 .slide>*{flex:0 0 auto}
 .big img{max-height:58vh;object-fit:contain}
 .votes,.plans{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bigwrap{display:flex;gap:8px;align-items:flex-start}
+.bigwrap>.big{flex:1 1 auto;min-width:0}
+.votes.side{flex:0 0 50px;flex-direction:column;flex-wrap:nowrap;position:sticky;top:0}
+.votes.side .btn{min-width:0;width:50px;padding:6px 0;display:flex;flex-direction:column;align-items:center;gap:0;line-height:1.1}
+.votes.side small{font-size:13px}
+.votes.side .muted{font-size:12px;text-align:center}
+.movebar{display:flex;align-items:center;gap:10px}
+.movebar .btn{flex:1 1 0;font-size:22px;padding:6px 0}
+.movebar .muted{flex:0 0 auto;font-size:14px}
+.half{position:relative}
+.zbtn.open{border-color:var(--pick);background:#12303b}
+.tray{position:absolute;top:6px;bottom:6px;left:62px;right:62px;z-index:5;background:var(--felt-2);border:2px solid var(--pick);border-radius:12px;display:flex;flex-direction:column;gap:6px;padding:6px;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+.tray.fromL{border-top-left-radius:3px;border-bottom-left-radius:3px}
+.tray.fromR{border-top-right-radius:3px;border-bottom-right-radius:3px}
+.trayhead{display:flex;align-items:center;gap:4px;font-size:14px}
+.trayhead b{flex:0 1 auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trayhead .muted{flex:1 1 auto;font-size:13px}
+.trayhead .btn{margin-left:auto;min-height:34px;padding:2px 10px}
+.trayrow{flex:1 1 auto;min-height:0;display:flex;gap:8px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;align-items:stretch}
+.trayitem{flex:0 0 118px;display:flex}
+.trayitem .tile{flex:1 1 auto;min-height:0;overflow:hidden}
+.trayitem.fresh{animation:land .3s ease-out}
+@keyframes land{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
+.facedown{flex:0 0 auto;align-self:center;color:var(--muted);padding:0 10px}
+.tray .empty{align-self:center;margin:auto;color:var(--muted)}
 .votes .btn{min-width:84px;flex:0 0 auto}
 .plans .btn{flex:1 1 0;min-width:0;padding:8px 4px;font-size:15px}
 .handrow .tile{flex:0 0 132px;min-height:76px}
@@ -119,7 +144,8 @@ select{font:inherit;font-size:17px;min-height:48px;border-radius:10px;border:1.5
 .acts .btn{flex:0 0 auto;max-width:calc(100vw - 48px);text-align:left;font-size:15px;white-space:normal}
 .list{display:flex;flex-direction:column;gap:8px}
 .pick{display:flex;align-items:center;gap:10px;justify-content:space-between;background:var(--felt);border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;min-height:52px;text-align:left;cursor:pointer;width:100%}
-.pick.on{border-color:var(--gold);background:#3a3115}
+.pick.on{border:4px solid var(--pick);background:#12303b;box-shadow:0 0 0 2px #0b1210}
+.pick.on>span:last-child{color:var(--pick);font-weight:700}
 .pick small{color:var(--muted);display:block}
 .step{display:flex;align-items:center;gap:10px}
 .step .btn{min-width:52px;flex:0 0 auto}
