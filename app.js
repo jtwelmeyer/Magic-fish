@@ -508,13 +508,28 @@ function mini(c, onclick, extra = {}) {
 // A drawer is as wide as its cards; when they need more room than the field has, it swipes.
 const drawerShut = new Set();
 const drawerKey = (pid, kind, key) => pid + ":" + kind + ":" + key;
-function toggleDrawer(pid, kind, key) { const k = drawerKey(pid, kind, key); drawerShut.has(k) ? drawerShut.delete(k) : drawerShut.add(k); tray = null; render(); }
+let drawerMoved = null; // only the drawer just opened slides; the rest stay still on redraws
+function toggleDrawer(pid, kind, key) { const k = drawerKey(pid, kind, key); drawerShut.has(k) ? drawerShut.delete(k) : drawerShut.add(k); drawerMoved = k; tray = null; render(); drawerMoved = null; }
 function drawerFace(pid, kind, key, side, cards, open, body) {
   if (!cards.length) return null;
   const handle = h("button", { class: "dhandle", "aria-label": open ? "Fold in" : "Slide out", onclick: () => toggleDrawer(pid, kind, key) }, side === "L" ? (open ? "◁" : "▷") : (open ? "▷" : "◁"));
   if (!open) return handle;
-  const d = h("div", { class: "drawer from" + side, id: `drawer-${pid}-${key}` }, body);
+  const d = h("div", { class: "drawer from" + side + (drawerMoved === drawerKey(pid, kind, key) ? " anim" : ""), id: `drawer-${pid}-${key}` }, body);
   return side === "L" ? [d, handle] : [handle, d];
+}
+// Drawers from the two sides never cover each other: a left drawer that meets an open drawer
+// from the right stops short of it and swipes instead.
+function fitDrawers() {
+  for (const halfEl of document.querySelectorAll(".half")) {
+    const rights = [...halfEl.querySelectorAll(".rslot")].map((s) => { const d = s.querySelector(".drawer, .dhandle"); return d && d.getBoundingClientRect(); }).filter(Boolean);
+    for (const lane of halfEl.querySelectorAll(".lane")) {
+      const d = lane.querySelector(".drawer"); if (!d) continue;
+      const L = lane.getBoundingClientRect();
+      let edge = Infinity;
+      for (const r of rights) if (r.bottom > L.top + 4 && r.top < L.bottom - 4) edge = Math.min(edge, r.left);
+      d.style.maxWidth = edge === Infinity ? "" : Math.max(60, edge - L.left - 36) + "px";
+    }
+  }
 }
 function half(pid, mirrored) {
   const rows = mirrored ? ["land", "perm", "crea"] : ["crea", "perm", "land"];
@@ -1457,6 +1472,7 @@ function render() {
   if (t2) t2.scrollTop = scroll;
   const hr2 = document.getElementById("handrow");
   if (hr2) hr2.scrollLeft = hr2.scrollWidth - hr2.clientWidth - hFromRight;
+  fitDrawers();
   document.querySelectorAll(".frow, .drawer").forEach((r) => { if (r.id in rowScroll) r.scrollLeft = rowScroll[r.id]; });
   const tr2 = document.getElementById("trayrow"); if (tr2) tr2.scrollLeft = tray && tray.fresh ? tr2.scrollWidth : trScroll;
   const car2 = document.getElementById("carousel");

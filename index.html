@@ -141,8 +141,10 @@ table.odds tr.none td{color:#5d7466}
 .big .nm{flex-wrap:wrap;row-gap:4px}
 .big .nm>span:last-child{white-space:normal!important}
 .lane{flex:1 1 0;min-height:0;display:flex;align-items:stretch;gap:4px;min-width:0}
-.drawer{display:flex;gap:5px;align-items:stretch;max-width:calc(100% - 30px);overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;padding:3px;border:1.5px solid #2f5a7a;border-radius:10px;background:rgba(10,20,24,.55);animation:slideL .18s ease-out}
-.drawer.fromR{animation-name:slideR;background:var(--felt-2);box-shadow:-6px 0 14px rgba(0,0,0,.55)}
+.drawer{display:flex;gap:5px;align-items:stretch;max-width:calc(100% - 30px);overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;padding:3px;border:1.5px solid #2f5a7a;border-radius:10px;background:rgba(10,20,24,.55)}
+.drawer.anim{animation:slideL .18s ease-out}
+.drawer.fromR.anim{animation-name:slideR}
+.drawer.fromR{background:var(--felt-2);box-shadow:-6px 0 14px rgba(0,0,0,.55)}
 @keyframes slideL{from{transform:translateX(-24px);opacity:0}to{transform:none;opacity:1}}
 @keyframes slideR{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
 .dhandle{flex:0 0 26px;align-self:center;height:44px;border-radius:8px;border:1.5px solid #2f5a7a;background:var(--felt-2);color:#ff5fa2;font-size:16px;padding:0;pointer-events:auto}
