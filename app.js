@@ -633,7 +633,7 @@ function renderTable() {
   const take = (el) => { if (!el) return; el.remove(); moved.push(...(el.classList.contains("btn") ? [el] : [...el.children])); };
   if (stack) take(stack.querySelector(".acts"));
   if (panel && panel.classList.contains("pickbar")) take(panel.querySelector(".acts"));
-  if (dev && (devTab === "lab" || devTab === "sim")) { [...tabs.querySelectorAll(".btn")].forEach((b) => b.remove()); take(stage.querySelector(".devpanel > .acts") || stage.querySelector(".devbody .acts")); }
+  if (dev && devWide()) { [...tabs.querySelectorAll(".btn")].forEach((b) => b.remove()); take(stage.querySelector(".devpanel > .acts") || stage.querySelector(".devbody .acts")); }
   if (panel && panel.classList.contains("dock")) {
     const last = panel.lastElementChild;
     if (last && (last.matches(".row") || last.matches("button.btn")) && !last.matches(".hide") && !last.matches(".sub,.ask")) take(last);
@@ -939,8 +939,8 @@ function passFilter(n) {
 const flip = (set, v) => { set.has(v) ? set.delete(v) : set.add(v); render(); };
 function oddsTable(o, roles) {
   const iv = (k, v, sym) => h("button", { class: "iv" + (Math.sign(intentOf(k)) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Want more " : "Want fewer ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); } }, sym, Math.sign(intentOf(k)) === v && Math.abs(intentOf(k)) > 0 ? h("small", null, Math.abs(intentOf(k))) : null);
-  return h("table", { class: "odds" }, h("tr", null, h("th", null, ""), h("th", null, "Left"), h("th", null, "Next 3"), h("th", null, "")),
-    roles.map(([k, label]) => { const r = o.byKey[k]; return h("tr", { class: (r.K ? "" : "none") + (devFilter.tags.has(k) ? " fon" : ""), onclick: () => { benchQuery = null; flip(devFilter.tags, k); } }, h("td", null, label), h("td", null, r.K), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three))), h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼"))); }));
+  return h("table", { class: "odds" }, h("tr", null, h("th", null, ""), h("th", null, "Left"), h("th", null, "Next 3")),
+    roles.map(([k, label]) => { const r = o.byKey[k]; return h("tr", { class: (r.K ? "" : "none") + (devFilter.tags.has(k) ? " fon" : ""), onclick: () => { benchQuery = null; flip(devFilter.tags, k); } }, h("td", null, label), h("td", null, r.K), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three))), null); }));
 }
 function devOdds() {
   const pool = unseenPool(); if (!pool) return null;
@@ -974,6 +974,7 @@ const chanceCls = (x) => (x == null ? "" : x >= 0.5 ? "hi" : x >= 0.15 ? "mid" :
 // pieces side by side). Right: the other piece(s), deck cards first, then cards you own, then the rest.
 const comboFold = new Set();
 const comboTypeOn = new Set();
+let comboOwnedOnly = false;
 const ctype = (makes) => (makes || "").split(", ")[0].replace(/^(Near-)?[Ii]nfinite /, "").replace(/^./, (c) => c.toUpperCase());
 function openPieces(pieces, makes) {
   sheetKind = "sheet";
@@ -993,17 +994,21 @@ function combosView() {
   const groups = new Map();
   for (const x of all) {
     if (comboTypeOn.size && !comboTypeOn.has(ctype(x.makes))) continue;
+    if (comboOwnedOnly && !x.pieces.every((p) => inDeck.has(p) || owned(p))) continue;
     for (const p of x.pieces) if (inDeck.has(p)) {
       if (!groups.has(p)) groups.set(p, []);
       groups.get(p).push({ ...x, others: x.pieces.filter((q) => q !== p).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)) });
     }
   }
-  const sorted = [...groups.entries()].sort((a, b) => b[1].filter((x) => x.full).length - a[1].filter((x) => x.full).length || b[1].length - a[1].length || a[0].localeCompare(b[0]));
+  // Most combos first, then most you could build from cards you own, then fully in-deck.
+  const ownN = (rows) => rows.filter((x) => x.pieces.every((p) => inDeck.has(p) || owned(p))).length;
+  const sorted = [...groups.entries()].sort((a, b) => b[1].length - a[1].length || ownN(b[1]) - ownN(a[1]) || b[1].filter((x) => x.full).length - a[1].filter((x) => x.full).length || a[0].localeCompare(b[0]));
+  for (const [, rows] of sorted) rows.sort((x, y) => Math.max(...x.others.map(rank)) - Math.max(...y.others.map(rank)) || ctype(x.makes).localeCompare(ctype(y.makes)));
   const ready = (p) => ["hand", "battlefield", "command"].includes(where.get(p));
   const chance = (x) => { const c = comboChance(x.pieces, where, pool, U); return c.missing.length === 0 ? h("span", { class: "odd hi" }, "Ready") : c.n10 != null ? h("span", { class: "odd " + chanceCls(c.n10) }, "by 10: " + pct(c.n10)) : null; };
   const other = (p) => h("button", { class: "piece r" + rank(p) + (ready(p) ? " have" : ""), onclick: () => openNameCard(p, rank(p) ? [[sideOf().includes(p) ? "In sideboard" : "Add to sideboard", () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(p)) sb.picks.push(p); saveSide(); }, true]] : []) }, p, rank(p) === 1 ? h("small", null, " owned") : rank(p) === 2 ? h("small", { class: "no" }, " not owned") : null);
   return [
-    h("div", { class: "quick" }, types.map((t) => h("button", { class: "cf tq" + (comboTypeOn.has(t) ? " on" : ""), onclick: () => flip(comboTypeOn, t) }, t))),
+    h("div", { class: "quick" }, h("button", { class: "cf tq own" + (comboOwnedOnly ? " on" : ""), onclick: () => { comboOwnedOnly = !comboOwnedOnly; render(); } }, "Owned"), types.map((t) => h("button", { class: "cf tq" + (comboTypeOn.has(t) ? " on" : ""), onclick: () => flip(comboTypeOn, t) }, t))),
     sorted.length ? h("div", { class: "cgrid" }, sorted.map(([card, rows]) => {
       const folded = comboFold.has(card);
       return [
@@ -1089,27 +1094,8 @@ function intentOf(k) { return ((intents[devDeck().name] || {})[k]) || 0; }
 function setIntent(k, v) {
   const name = devDeck().name;
   const d = (intents[name] = intents[name] || {});
-  const sw = swapOf(); const auto = ((sw.auto = sw.auto || {})[k] = sw.auto[k] || { in: [], out: [] });
-  const cur0 = d[k] || 0;
-  if (v > 0) {
-    if (cur0 < 0) { const n = auto.out.pop(); if (n) { const i = sw.out.indexOf(n); if (i >= 0) sw.out.splice(i, 1); } d[k] = cur0 + 1; }
-    else {
-      if (!COLL) { needColl(); toast("Loading your collection — try again in a moment"); return; }
-      const n = bestFor(k);
-      if (!n) { toast("No more candidates in your collection for that role"); return; }
-      sw.in.push(n); auto.in.push(n); d[k] = cur0 + 1;
-      const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n);
-    }
-  } else {
-    if (cur0 > 0) { const n = auto.in.pop(); if (n) { const i = sw.in.indexOf(n); if (i >= 0) sw.in.splice(i, 1); } d[k] = cur0 - 1; }
-    else {
-      const n = weakestFor(k);
-      if (!n) { toast("No more cards in that role to take out"); return; }
-      sw.out.push(n); auto.out.push(n); d[k] = cur0 - 1;
-    }
-  }
-  if (d[k]) devFilter.tags.add(k);
-  saveIntent(); saveSide(); benchQuery = null; render();
+  d[k] = (d[k] || 0) + v; if (!d[k]) delete d[k];
+  saveIntent(); render();
 }
 // The best card from your collection to add for a role: fills it, fits the deck's colours, not already in.
 function bestFor(k) {
@@ -1170,23 +1156,77 @@ function quickFilters() {
     [...(ci || "C"), ...(ci ? ["C"] : [])].map((x) => h("button", { class: "cf" + (devFilter.colors.has(x) ? " on" : ""), "aria-label": "Colour " + x, onclick: () => flip(devFilter.colors, x) }, h("span", { class: "pip " + x }, x))),
     QTYPES.map(([t, s]) => h("button", { class: "cf tq" + (devFilter.types.has(t) ? " on" : ""), "aria-label": t, onclick: () => flip(devFilter.types, t) }, s)));
 }
-// Swap lab role table: live counts now vs. after the swaps, the chance of seeing one by turn 4,
-// and your ▲▼ intent. A change that goes your way turns green; against it, orange.
+// Swap lab role tables (same layout as Odds): Now, the change your swaps make (starts at 0),
+// the new total, and ▲▼ slots. ▲ opens a slot to bring a card in for that role, ▼ a slot to cut one.
 function labRoles() {
-  const { def } = devDeck(); const a = def.cards, b = swappedList();
+  const { def } = devDeck(); const sw = swapOf();
   const cnt = (list, k) => list.filter((n) => hasRole(n, k)).length;
-  const iv = (k, v, sym) => h("button", { class: "iv" + (Math.sign(intentOf(k)) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Want more " : "Want fewer ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); devTab = "lab"; render(); } }, sym, Math.sign(intentOf(k)) === v && Math.abs(intentOf(k)) > 0 ? h("small", null, Math.abs(intentOf(k))) : null);
-  const row = ([k, label]) => {
-    const A = cnt(a, k), B = cnt(b, k), d = B - A, want = Math.sign(intentOf(k));
-    const pa = atLeastOne(a.length, A, 10), pb = atLeastOne(b.length, B, 10);
-    const cls = !d ? "" : want === 0 ? "" : Math.sign(d) === want ? "up" : "down";
-    const miss = want !== 0 && !d ? " want" : "";
-    return h("tr", { class: (A || B ? "" : "none") + miss, onclick: () => { devFilter.tags.clear(); devFilter.tags.add(k); benchQuery = null; devTab = "odds"; render(); } },
-      h("td", null, label), h("td", null, A), h("td", { class: cls }, B, d ? h("small", null, ` ${d > 0 ? "+" : ""}${d}`) : null),
-      h("td", { class: cls }, pct(pb), Math.round((pb - pa) * 100) ? h("small", null, ` ${pb > pa ? "+" : ""}${Math.round((pb - pa) * 100)}`) : null),
-      h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼")));
+  const iv = (k, v, sym) => h("button", { class: "iv" + (Math.sign(intentOf(k)) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Open a slot to add " : "Open a slot to cut ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); } }, sym, Math.sign(intentOf(k)) === v && intentOf(k) ? h("small", null, Math.abs(intentOf(k))) : null);
+  const table = (roles) => h("table", { class: "odds labroles" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "±"), h("th", null, "New"), h("th", null, "")),
+    roles.map(([k, label]) => {
+      const A = cnt(def.cards, k), d = cnt(sw.in, k) - cnt(sw.out, k), want = Math.sign(intentOf(k));
+      const cls = !d || !want ? "" : Math.sign(d) === want ? "up" : "down";
+      return h("tr", { class: (A || d ? "" : "none") + (want && !d ? " want" : "") }, h("td", null, label), h("td", null, A), h("td", { class: cls }, d ? (d > 0 ? "+" : "") + d : "0"), h("td", { class: cls }, A + d), h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼")));
+    }));
+  return h("div", { class: "oddsgrid" }, table(ROLE), table(ROLE2));
+}
+let labQuery = "";
+function labLists() {
+  const { def, dt, name } = devDeck(); const sw = swapOf(); const v = votes[name] || {};
+  const ints = intents[name] || {};
+  const ups = Object.keys(ints).filter((k) => ints[k] > 0), downs = Object.keys(ints).filter((k) => ints[k] < 0);
+  const slotsIn = ups.reduce((a, k) => a + ints[k], 0), slotsOut = downs.reduce((a, k) => a - ints[k], 0);
+  // Out: the whole deck, narrowed to the roles you've opened cut slots for.
+  const BASIC = /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/;
+  const weak = (n) => ((v[n] || {}).down || 0) * 10 - ((v[n] || {}).up || 0) * 10 + cardInfo(n).cmc;
+  let outs = [...new Set(def.cards)].filter((n) => !downs.length || downs.some((k) => hasRole(n, k)));
+  if (!downs.includes("land")) outs = outs.filter((n) => !BASIC.test(n));
+  outs.sort((a, b) => sw.out.includes(b) - sw.out.includes(a) || weak(b) - weak(a) || a.localeCompare(b));
+  // In: your whole collection in the deck's colours, narrowed to the roles you've opened add slots for.
+  let ins = [];
+  if (COLL) {
+    const ci = new Set((dt.ci || "").split("")); const inDeck = new Set(def.cards.concat(def.commanders));
+    const near = new Set((dt.near || []).map((x) => x.missing)); const side = new Set(sideOf());
+    const terms = labQuery.trim() ? parseQuery(labQuery.trim()) : [];
+    for (const c of COLL.values()) {
+      if (inDeck.has(c.n) || ![...c.ci].every((x) => ci.has(x))) continue;
+      if (ups.length && !ups.some((k) => hasRole(c.n, k))) continue;
+      if (devFilter.colors.size && ![...(c.ci || "C")].some((x) => devFilter.colors.has(x))) continue;
+      if (!passTypes(c.n)) continue;
+      if (terms.length && !terms.every((t) => matchTerm(c.n, t) !== t.neg)) continue;
+      const fit = ups.filter((k) => hasRole(c.n, k)).length;
+      ins.push([(sw.in.includes(c.n) ? 1000 : 0) + fit * 10 + (side.has(c.n) ? 4 : 0) + (near.has(c.n) ? 6 : 0) + (c.in.length ? 0 : 2) - Math.min(6, c.cmc), c.n]);
+    }
+    ins = ins.sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1])).map((x) => x[1]);
+  }
+  const shown = ins.slice(0, 150);
+  const tile = (n, on, fn, mark) => h("div", { class: "btile" + (on ? " on" : "") }, nameTile(n, fn, on ? "sel" : ""), on ? h("span", { class: "bmark" }, mark) : null);
+  const search = h("input", { class: "search", type: "search", placeholder: "Search", value: labQuery,
+    oninput: (e) => { labQuery = e.target.value; clearTimeout(labLists.t); labLists.t = setTimeout(() => { render(); const x = document.querySelector(".swaplists .search"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 300); } });
+  return h("div", { class: "bench swaplists" },
+    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "Out"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)),
+      h("div", { class: "bgrid" }, outs.map((n) => tile(n, sw.out.includes(n), () => { toggleIn(sw.out, n); render(); }, "OUT")))),
+    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "In"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), search, quickFilters(),
+      h("div", { class: "bgrid" }, shown.map((n) => tile(n, sw.in.includes(n), () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, "IN")),
+        ins.length > shown.length ? h("div", { class: "muted" }, `${ins.length - shown.length} more — narrow with roles or search`) : null)));
+}
+function openCompare() {
+  sheetKind = "sheet";
+  sheet = () => {
+    if (!compare) return h("div", { class: "sheet" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
+    const m = Math.max(1, ...compare.curveA, ...compare.curveB);
+    const curve = h("div", { class: "curve2" }, compare.curveA.map((x, i) => h("div", { class: "cb2" }, h("div", { class: "bars" }, h("i", { class: "a", style: `height:${Math.round((x / m) * 60)}px` }), h("i", { class: "b", style: `height:${Math.round((compare.curveB[i] / m) * 60)}px` })), h("span", null, i === 7 ? "7+" : i))));
+    const table = h("table", { class: "cmp" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "Swapped"), h("th", null, "Δ")),
+      Object.keys(compare.A).filter((k) => ![...ROLE, ...ROLE2].some((r) => r[1] === k)).map((k) => {
+        const a = compare.A[k], b = compare.B[k], d = b - a;
+        const good = Math.abs(d) < 1e-9 || NEUTRAL.has(k) ? "" : (d > 0) !== LOWER_IS_BETTER.has(k) ? "up" : "down";
+        const dTxt = Math.abs(d) < 1e-9 ? "—" : PCT.has(k) ? (d > 0 ? "+" : "") + Math.round(d * 100) + " pts" : (d > 0 ? "+" : "") + (Number.isInteger(d) ? d : d.toFixed(2));
+        return h("tr", null, h("td", null, k), h("td", null, fmt(k, a)), h("td", null, fmt(k, b)), h("td", { class: good }, dTxt));
+      }));
+    return h("div", { class: "sheet" }, h("div", { class: "infoline note" }, h("span", null, `Out: ${compare.out.join(", ") || "none"} · In: ${compare.in.join(", ") || "none"}`)), curve, table,
+      h("div", { class: "sheetfoot" }, h("div", { class: "row" }, h("button", { class: "btn gold", onclick: async () => { try { await navigator.clipboard.writeText(compareReport()); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report"), h("button", { class: "btn", onclick: closeSheet }, "Close"))));
   };
-  return h("table", { class: "odds labroles" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "Swapped"), h("th", null, "By T4"), h("th", null, "")), [...ROLE, ...ROLE2].map(row));
+  render();
 }
 function benchView() {
   const { def } = devDeck(); const sw = swapOf();
@@ -1207,25 +1247,40 @@ function benchView() {
 }
 // ---- simulator: the 1,000-hand run for the deck as it is ----
 let simResult = null;
-let simOther = "";
-function simRows(name) { return withDeck(name, () => { const def = devDeck().def; return def ? { ...deckStats(def.cards), ...labRun(def.cards) } : null; }); }
+let simOthers = null; // null = default: the swapped version when you have swaps
+const SWAPPED = "__swapped";
+const SIMCOL = ["#f2ead6", "#9fd3ff", "#f2b53c", "#8bd450", "#ff8ad1"];
+const simCache = new Map();
+function simRows(name) {
+  if (name === SWAPPED) { const list = swappedList(); return { ...deckStats(list), ...labRun(list) }; }
+  return withDeck(name, () => { const def = devDeck().def; return def ? { ...deckStats(def.cards), ...labRun(def.cards) } : null; });
+}
 function simView() {
   const { def, name } = devDeck(); if (!def) return h("div", { class: "muted" }, "No deck data");
-  // Opening the tab runs it; no extra tap.
-  if (!simResult || simResult.deck !== name) simResult = { deck: name, rows: simRows(name) };
-  if (simOther && (!simResult.other || simResult.other.deck !== simOther)) simResult.other = { deck: simOther, rows: simRows(simOther) };
-  if (!simOther) simResult.other = null;
-  const A = simResult.rows, B = simResult.other && simResult.other.rows;
-  const pick = h("select", { class: "deckpick", onchange: (e) => { simOther = e.target.value; render(); } },
-    h("option", { value: "" }, "Compare with another deck…"), DECKS.filter((d) => d.name !== name).map((d) => h("option", { value: d.name, selected: d.name === simOther }, d.name)));
-  const cells = Object.keys(A).map((k) => {
-    const a = A[k], b = B ? B[k] : null, d = B ? b - a : 0;
-    return h("div", { class: "simcell" + (B ? " two" : "") }, h("span", null, k), h("b", null, fmt(k, a)), B ? h("b", { class: "oth" }, fmt(k, b)) : null);
-  });
-  const report = () => `Magic fish simulator — 1,000 shuffles, on the play\n${name}${B ? " vs " + simOther : ""}\n` + Object.keys(A).map((k) => `${k}: ${fmt(k, A[k])}${B ? " | " + fmt(k, B[k]) : ""}`).join("\n");
-  return [pick, B ? h("div", { class: "simlegend" }, h("span", null, "■ " + name), h("span", { class: "oth" }, "■ " + simOther)) : null,
-    h("div", { class: "simgrid" + (B ? " one" : "") }, cells),
-    h("div", { class: "row acts" }, h("button", { class: "btn", onclick: () => { simResult = null; render(); } }, "Run again"),
+  const sw = swapOf(); const swapKey = sw.out.join("|") + "/" + sw.in.join("|");
+  const others = (simOthers != null ? simOthers : (sw.in.length || sw.out.length ? [SWAPPED] : [])).filter((x) => x !== SWAPPED || sw.in.length || sw.out.length);
+  const cols = [name, ...others].slice(0, 5);
+  const key = (x) => (x === SWAPPED ? name + "/" + SWAPPED + swapKey : x);
+  // Opening the tab runs it; no extra tap. Results are kept until the deck or swaps change.
+  const rows = cols.map((x) => { if (!simCache.has(key(x))) simCache.set(key(x), simRows(x)); return simCache.get(key(x)); });
+  const label = (x) => (x === SWAPPED ? "With swaps" : x);
+  const setOthers = (list) => { simOthers = list; render(); };
+  const add = cols.length < 5 ? h("select", { class: "deckpick", onchange: (e) => { if (e.target.value) setOthers([...others, e.target.value]); } },
+    h("option", { value: "" }, cols.length > 1 ? "Add another…" : "Compare with…"),
+    !others.includes(SWAPPED) && (sw.in.length || sw.out.length) ? h("option", { value: SWAPPED }, `${name} with swaps (out ${sw.out.length}, in ${sw.in.length})`) : null,
+    DECKS.filter((d) => !cols.includes(d.name)).map((d) => h("option", { value: d.name }, d.name))) : null;
+  const legend = h("div", { class: "simkeys" }, cols.map((x, i) => h("span", { class: "simkey", style: `--c:${SIMCOL[i]}` }, h("b", null, "ABCDE"[i]), " ", label(x),
+    i ? h("button", { class: "kx", "aria-label": "Remove " + label(x), onclick: () => setOthers(others.filter((o) => o !== x)) }, "✕") : null)));
+  const A = rows[0];
+  const body = cols.length > 1
+    ? h("table", { class: "simcmp n" + cols.length }, h("tr", null, h("th", null, ""), cols.map((x, i) => h("th", { style: `color:${SIMCOL[i]}` }, "ABCDE"[i]))),
+        Object.keys(A).map((k) => h("tr", null, h("td", null, k), rows.map((r, i) => h("td", { style: `color:${SIMCOL[i]}` }, r ? fmt(k, r[k]) : "")))))
+    : h("div", { class: "simgrid" }, Object.keys(A).map((k) => h("div", { class: "simcell" }, h("span", null, k), h("b", null, fmt(k, A[k])))));
+  const report = () => `Magic fish simulator — 1,000 shuffles, on the play\n` + cols.map((x, i) => `${"ABCDE"[i]}: ${label(x)}`).join("\n") + "\n" +
+    (others.includes(SWAPPED) ? `Swaps — out: ${sw.out.join(", ") || "none"}; in: ${sw.in.join(", ") || "none"}\n` : "") +
+    Object.keys(A).map((k) => `${k}: ${rows.map((r) => (r ? fmt(k, r[k]) : "")).join(" | ")}`).join("\n");
+  return [legend, add, body,
+    h("div", { class: "row acts" }, h("button", { class: "btn", onclick: () => { cols.forEach((x) => simCache.delete(key(x))); render(); } }, "Run again"),
       h("button", { class: "btn gold", onclick: async () => { try { await navigator.clipboard.writeText(report()); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report"))];
 }
 
@@ -1257,27 +1312,12 @@ function devPanel() {
     body = simView();
   } else {
     const sw = swapOf(), diff = sw.in.length - sw.out.length;
-    const stale = compare && (compare.deck !== devDeck().name || compare.out.join("|") !== sw.out.join("|") || compare.in.join("|") !== sw.in.join("|"));
-    const chips = (list, rm) => list.map((n) => h("button", { class: "chip", onclick: () => { toggleIn(list, n); render(); } }, n, " ✕"));
-    const table = compare && compare.deck === devDeck().name ? h("table", { class: "cmp" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "Swapped"), h("th", null, "Δ")),
-      Object.keys(compare.A).filter((k) => ![...ROLE, ...ROLE2].some((r) => r[1] === k)).map((k) => {
-        const a = compare.A[k], b = compare.B[k], d = b - a;
-        const good = Math.abs(d) < 1e-9 || NEUTRAL.has(k) ? "" : (d > 0) !== LOWER_IS_BETTER.has(k) ? "up" : "down";
-        const dTxt = Math.abs(d) < 1e-9 ? "—" : PCT.has(k) ? (d > 0 ? "+" : "") + Math.round(d * 100) + " pts" : (d > 0 ? "+" : "") + (Number.isInteger(d) ? d : d.toFixed(2));
-        return h("tr", null, h("td", null, k), h("td", null, fmt(k, a)), h("td", null, fmt(k, b)), h("td", { class: good }, dTxt));
-      })) : null;
-    const curve = compare && compare.deck === devDeck().name ? (() => { const m = Math.max(1, ...compare.curveA, ...compare.curveB); return h("div", { class: "curve2" }, compare.curveA.map((x, i) => h("div", { class: "cb2" }, h("div", { class: "bars" }, h("i", { class: "a", style: `height:${Math.round((x / m) * 60)}px` }), h("i", { class: "b", style: `height:${Math.round((compare.curveB[i] / m) * 60)}px` })), h("span", null, i === 7 ? "7+" : i)))); })() : null;
-    body = [
-      h("div", { class: "swaprow" }, h("div", { class: "swapcol" }, h("div", { class: "striphead" }, h("b", null, "Out"), h("span", null, sw.out.length), h("button", { class: "tagadd", "aria-label": "Choose cards to take out", onclick: pickOut }, "+")), h("div", { class: "chips" }, chips(sw.out))),
-        h("div", { class: "swapcol" }, h("div", { class: "striphead" }, h("b", null, "In"), h("span", null, sw.in.length), h("button", { class: "tagadd", "aria-label": "Choose cards to bring in", onclick: pickIn }, "+")), h("div", { class: "chips" }, chips(sw.in)))),
+    body = [labRoles(),
       diff ? h("div", { class: "devsub" + (Math.abs(diff) > 3 ? " warnline" : "") }, `Deck would be ${99 + diff} cards` + (Math.abs(diff) > 3 ? " — keep within 3 of 99 to compare" : " — results are approximate")) : null,
-      labRoles(),
-      curve, table,
-      stale ? h("div", { class: "devsub" }, "Swaps changed since this run") : null];
+      labLists()];
   }
   const labActs = devTab === "lab" ? h("div", { class: "row acts" },
-    h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3, onclick: () => { runCompare(); render(); } }, compare ? "Run again" : "Compare"),
-    compare ? h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(compareReport()); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report") : null,
+    h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3 || !(swapOf().in.length || swapOf().out.length), onclick: () => { runCompare(); openCompare(); } }, "Compare"),
     swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; s.auto = {}; intents[devDeck().name] = {}; saveIntent(); saveSide(); compare = null; render(); } }, "Clear") : null) : null;
   return h("div", { class: "devpanel" + (devWide() ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab"), tab("sim", "Sim")), h("div", { class: "devbody" }, body), labActs);
 }
