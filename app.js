@@ -410,10 +410,6 @@ function openCarousel(getCards, i, isHand) {
     return h("div", { class: "sheet", style: "padding-left:0;padding-right:0" },
       h("div", { class: "carousel", id: "carousel", onscroll: (e) => { const el = e.currentTarget; sheetIdx = Math.round(el.scrollLeft / el.clientWidth); const n = document.getElementById("cpos"); if (n) n.textContent = `${sheetIdx + 1} of ${cards.length}`; } },
         cards.map((c) => h("div", { class: "slide" }, cardActions(c), isHand ? planBar(c) : null, bigCard(c), voteBar(c)))),
-      h("div", { class: "row", style: "padding:0 16px" },
-        h("button", { class: "btn", "aria-label": "Previous card", disabled: cards.length < 2, onclick: () => slide(-1) }, "‹"),
-        h("div", { id: "cpos", class: "muted", style: "flex:1 0 auto;text-align:center;align-self:center;white-space:nowrap" }, `${sheetIdx + 1} of ${cards.length}`),
-        h("button", { class: "btn", "aria-label": "Next card", disabled: cards.length < 2, onclick: () => slide(1) }, "›")),
       h("div", { style: "padding:0 16px" }, h("button", { class: "btn", style: "width:100%", onclick: closeSheet }, "Close")));
   };
   render();
