@@ -390,7 +390,7 @@ function whyNot(c) {
 }
 function openCard(c) {
   sheetKind = "sheet";
-  sheet = () => h("div", { class: "sheet" }, h("div", { class: "bigwrap" }, bigCard(c), voteBar(c)),
+  sheet = () => h("div", { class: "sheet" }, h("div", { class: "bigwrap" + (cur && isGoldfish() ? " dev" : "") }, bigCard(c), sideCol(c)),
     h("div", { class: "sheetfoot" }, cardActions(c), h("button", { class: "btn", onclick: closeSheet }, "Close")));
   render();
 }
@@ -419,7 +419,7 @@ function openCarousel(getCards, i, isHand) {
     sheetIdx = Math.min(sheetIdx, cards.length - 1);
     return h("div", { class: "sheet", style: "padding-left:0;padding-right:0" },
       h("div", { class: "carousel", id: "carousel", ontouchstart: swipeStart, ontouchend: swipeEnd },
-        cards.map((c, i) => h("div", { class: "slide" }, h("div", { class: "bigwrap" }, bigCard(c), voteBar(c)), isHand ? moveBar(c, i, cards.length) : null))),
+        cards.map((c, i) => h("div", { class: "slide" }, h("div", { class: "bigwrap" + (cur && isGoldfish() ? " dev" : "") }, bigCard(c), sideCol(c)), isHand ? moveBar(c, i, cards.length) : null))),
       h("div", { class: "sheetfoot" }, cardActions(cards[sheetIdx]), h("button", { class: "btn", onclick: closeSheet }, "Close")));
   };
   render();
@@ -822,6 +822,145 @@ function devPanel() {
   return h("div", { class: "devpanel" }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("game", "Game"), tab("lab", "Lab")), h("div", { class: "devbody" }, body));
 }
 
+// ---------- slot performance (dev mode card view) ----------
+// Vote on how a card did in this hand, one tag at a time. Tap a tag to put it in the booth,
+// then vote it up or down. A card can fit the theme and still miss the curve. Sub-tags are
+// counted on their own ("Theme/attacking"); the grouping only keeps the list tidy.
+const boothMap = {}; // card id -> tag in the booth
+const bt = (c) => boothMap[c.id] || "Overall";
+const tagOpen = new Set();
+let userTags = (() => { try { return JSON.parse(localStorage.getItem("magicfish.tags") || "{}") || {}; } catch (e) { return {}; } })();
+const saveTags = () => { try { localStorage.setItem("magicfish.tags", JSON.stringify(userTags)); } catch (e) {} };
+const ROLE_TAG = { ramp: "Ramp", draw: "Card draw", tutor: "Tutor", removal: "Removal", gc: "Game changer" };
+function slotGroups(c) {
+  const { name: deck, dt } = devDeck();
+  const n = c.identity.name, roles = dt.tags[n] || [];
+  const groups = [["Cost", []], ["Color balance", []]];
+  for (const r of roles) if (ROLE_TAG[r]) groups.push([ROLE_TAG[r], []]);
+  const partners = [...new Set(dt.combos.filter((x) => x.pieces.includes(n)).flatMap((x) => x.pieces).filter((p) => p !== n))];
+  if (partners.length) groups.push(["Combo piece", partners]);
+  const mine = userTags[deck] || {};
+  groups.push(["Theme", mine.Theme || []]);
+  for (const [g, subs] of Object.entries(mine)) if (!groups.some(([x]) => x === g)) groups.push([g, subs]);
+  return groups;
+}
+function tagVote(c, dir) {
+  const boothTag = bt(c);
+  if (boothTag === "Overall") return vote(c, dir);
+  const deck = deckOf[cur.seat] || "Unknown deck";
+  const d = (votes[deck] = votes[deck] || {});
+  const t = (d[c.identity.name] = d[c.identity.name] || { up: 0, down: 0, waiting: 0 });
+  const tv = ((t.tags = t.tags || {})[boothTag] = t.tags[boothTag] || { up: 0, down: 0 });
+  const k = c.id + ":" + turnsOf(me()) + ":" + boothTag;
+  const prev = votedNow[k];
+  if (prev) { tv[prev.dir]--; delete votedNow[k]; }
+  if (!prev || prev.dir !== dir) { tv[dir]++; votedNow[k] = { dir }; }
+  saveVotes(); render();
+}
+function addTag(c, group) {
+  const deck = devDeck().name;
+  const label = prompt(group ? `New sub-tag under ${group}` : "New tag");
+  if (!label || !label.trim()) return;
+  const mine = (userTags[deck] = userTags[deck] || {});
+  if (group) { (mine[group] = mine[group] || []).includes(label.trim()) || mine[group].push(label.trim()); tagOpen.add(group); boothMap[c.id] = group + "/" + label.trim(); }
+  else { mine[label.trim()] = mine[label.trim()] || []; boothMap[c.id] = label.trim(); }
+  saveTags(); render();
+}
+// Quick deck numbers that react to the card in view.
+const curveOf = (cards) => { const b = Array(8).fill(0); for (const n of cards) { const d = CARDS[n]; if (!d || (d.types || []).includes("Land")) continue; b[Math.min(7, Math.round(d.cmc || 0))]++; } return b; };
+function rng(seed) { return () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+// MPH: average mana you can make on turns 1 to 4 (lands played plus ramp cast), on the play.
+function mph(cards, N = 400) {
+  const { dt } = devDeck(); const r = rng(7);
+  const has = (n, k) => (dt.tags[n] || []).includes(k) || (k === "land" && CARDS[n] && (CARDS[n].types || []).includes("Land"));
+  let total = 0;
+  for (let i = 0; i < N; i++) {
+    const d = cards.slice();
+    for (let j = d.length - 1; j > 0; j--) { const k = Math.floor(r() * (j + 1)); [d[j], d[k]] = [d[k], d[j]]; }
+    const hand = d.slice(0, 7); let next = 7, lands = 0, ramp = 0;
+    for (let t = 1; t <= 4; t++) {
+      if (t > 1) hand.push(d[next++]);
+      const li = hand.findIndex((n) => has(n, "land")); if (li >= 0) { hand.splice(li, 1); lands++; }
+      let mana = lands + ramp;
+      for (let x = hand.length - 1; x >= 0; x--) { const c = CARDS[hand[x]]; if (has(hand[x], "ramp") && c && (c.cmc || 0) <= mana) { mana -= c.cmc || 0; ramp++; hand.splice(x, 1); } }
+      total += lands + ramp;
+    }
+  }
+  return total / N / 4;
+}
+const mphCache = new Map();
+function mphFor(c) {
+  const { name, def } = devDeck(); if (!def) return null;
+  const n = c.identity.name, key = name + "|" + n;
+  if (mphCache.has(key)) return mphCache.get(key);
+  const land = isLand(c);
+  const basic = { W: "Plains", U: "Island", B: "Swamp", R: "Mountain", G: "Forest" }[(def.colors || "")[0]] || "Wastes";
+  const i = def.cards.indexOf(n);
+  const without = def.cards.slice();
+  if (i >= 0) without[i] = land ? "__spell3" : basic;
+  CARDS.__spell3 = CARDS.__spell3 || { cmc: 3, types: ["Sorcery"] };
+  const v = { now: mph(def.cards), cut: mph(without), cutFor: land ? "a 3-mana spell" : "a basic land", inDeck: i >= 0 };
+  mphCache.set(key, v); return v;
+}
+function colorNeeds() {
+  const { def } = devDeck(); const need = {}, src = {};
+  for (const n of def ? def.cards : []) {
+    const d = CARDS[n]; if (!d) continue;
+    if ((d.types || []).includes("Land")) for (const x of makes(d)) src[x] = (src[x] || 0) + 1;
+    else for (const m of String(d.manaCost || "").matchAll(/\{([WUBRG])\}/g)) need[m[1]] = (need[m[1]] || 0) + 1;
+  }
+  return { need, src };
+}
+function slotFeedback(c) {
+  const g = bt(c).split("/")[0];
+  if (g === "Cost") {
+    const { def } = devDeck(); const b = curveOf(def ? def.cards : []); const max = Math.max(1, ...b);
+    const mine = isLand(c) ? -1 : Math.min(7, Math.round(costOf(c)));
+    return [h("div", { class: "curve" }, b.map((n, i) => h("div", { class: "cb" + (i === mine ? " me" : "") }, h("i", { style: `height:${Math.round((n / max) * 100)}%` }), h("span", null, i === 7 ? "7+" : i)))), mphLine(c)];
+  }
+  if (g === "Ramp") return mphLine(c);
+  return colorLine(c, g);
+}
+function mphLine(c) {
+  {
+    const m = mphFor(c); if (!m) return null;
+    const d = m.cut - m.now;
+    return h("div", { class: "devsub" }, h("b", null, `MPH ${m.now.toFixed(2)}`), m.inDeck ? ` · cut for ${m.cutFor}: ${m.cut.toFixed(2)} (${d >= 0 ? "+" : ""}${d.toFixed(2)})` : "");
+  }
+}
+function colorLine(c, g) {
+  if (g === "Color balance") {
+    const { need, src } = colorNeeds();
+    const cols = ["W", "U", "B", "R", "G"].filter((x) => need[x] || src[x]);
+    const cardCols = new Set([...String(c.manaCost || "").matchAll(/\{([WUBRG])\}/g)].map((m) => m[1]).concat(isLand(c) ? makes(c) : []));
+    return h("div", { class: "colbal" }, cols.map((x) => h("div", { class: cardCols.has(x) ? "me" : "" }, h("span", { class: "pip " + x }, x), ` ${need[x] || 0} pips · ${src[x] || 0} lands`)));
+  }
+  return null;
+}
+function slotPanel(c) {
+  const boothTag = bt(c);
+  const t = voteTally(c.identity.name);
+  const tv = boothTag === "Overall" ? t : (t.tags && t.tags[boothTag]) || { up: 0, down: 0 };
+  const mine = votedNow[c.id + ":" + turnsOf(me()) + (boothTag === "Overall" ? "" : ":" + boothTag)];
+  const tagBtn = (key, label, cls = "") => h("button", { class: "tagb " + cls + (boothTag === key ? " on" : ""), onclick: () => { boothMap[c.id] = boothTag === key ? "Overall" : key; render(); } }, label);
+  return h("div", { class: "slot" },
+    h("div", { class: "slothead" }, "Slot performance"),
+    h("button", { class: "btn vb" + (mine && mine.dir === "up" ? " on" : ""), "aria-label": "Vote up", onclick: () => tagVote(c, "up") }, "▲ ", tv.up),
+    h("div", { class: "booth" }, boothTag.replace("/", " · ")),
+    h("button", { class: "btn vb" + (mine && mine.dir === "down" ? " on" : ""), "aria-label": "Vote down", onclick: () => tagVote(c, "down") }, "▼ ", tv.down),
+    slotFeedback(c),
+    h("div", { class: "taghead" }, h("b", null, "Tags"), h("button", { class: "tagadd", "aria-label": "Add tag", onclick: () => addTag(c, null) }, "+")),
+    slotGroups(c).map(([g, subs]) => {
+      const canSub = !["Cost", "Color balance", "Combo piece", ...Object.values(ROLE_TAG)].includes(g);
+      const open = tagOpen.has(g);
+      return h("div", { class: "taggroup" },
+        h("div", { class: "tagrow" }, tagBtn(g, g),
+          subs.length || canSub ? h("button", { class: "tagexp", "aria-label": open ? "Collapse" : "Expand", onclick: () => { open ? tagOpen.delete(g) : tagOpen.add(g); render(); } }, open ? "▾" : "‹") : null),
+        open ? h("div", { class: "subs" }, subs.map((s) => tagBtn(g + "/" + s, s, "sub")), canSub ? h("button", { class: "tagb sub add", onclick: () => addTag(c, g) }, "+ sub-tag") : null) : null);
+    }));
+}
+const sideCol = (c) => (cur && isGoldfish() ? slotPanel(c) : voteBar(c));
+
 // ---------- combat on the board ----------
 // Attackers: tap a creature, choose Attack, then tap whom it attacks. Blockers: tap your creature,
 // choose Block, then tap the attacker. Each attacker and its target (or blocker and the attacker
@@ -904,7 +1043,7 @@ function openCombatCard(c) {
       if (can.length) btns.push(h("button", { class: "btn gold", onclick: () => slideAway(() => { if (can.length === 1) s.by[c.id] = can[0].attackerId; else s.pending = c.id; }) }, c.id in s.by ? "Block another" : "Block"));
       if (c.id in s.by) btns.push(h("button", { class: "btn", onclick: () => { delete s.by[c.id]; closeSheet(); } }, "Don't block"));
     }
-    return h("div", { class: "sheet" }, h("div", { class: "bigwrap" }, bigCard(c), voteBar(c)),
+    return h("div", { class: "sheet" }, h("div", { class: "bigwrap" + (cur && isGoldfish() ? " dev" : "") }, bigCard(c), sideCol(c)),
       h("div", { class: "sheetfoot" }, btns.length ? h("div", { class: "list" }, btns) : null, h("button", { class: "btn", onclick: closeSheet }, "Close")));
   };
   render();
