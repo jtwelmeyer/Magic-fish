@@ -938,7 +938,7 @@ function passFilter(n) {
 }
 const flip = (set, v) => { set.has(v) ? set.delete(v) : set.add(v); render(); };
 function oddsTable(o, roles) {
-  const iv = (k, v, sym) => h("button", { class: "iv" + (intentOf(k) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Want more " : "Want fewer ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); } }, sym);
+  const iv = (k, v, sym) => h("button", { class: "iv" + (Math.sign(intentOf(k)) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Want more " : "Want fewer ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); } }, sym, Math.sign(intentOf(k)) === v && Math.abs(intentOf(k)) > 0 ? h("small", null, Math.abs(intentOf(k))) : null);
   return h("table", { class: "odds" }, h("tr", null, h("th", null, ""), h("th", null, "Left"), h("th", null, "Next 3"), h("th", null, "")),
     roles.map(([k, label]) => { const r = o.byKey[k]; return h("tr", { class: (r.K ? "" : "none") + (devFilter.tags.has(k) ? " fon" : ""), onclick: () => { benchQuery = null; flip(devFilter.tags, k); } }, h("td", null, label), h("td", null, r.K), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three))), h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼"))); }));
 }
@@ -1084,11 +1084,57 @@ function bracketOf(list) {
 let intents = (() => { try { return JSON.parse(localStorage.getItem("magicfish.intent") || "{}") || {}; } catch (e) { return {}; } })();
 const saveIntent = () => { try { localStorage.setItem("magicfish.intent", JSON.stringify(intents)); } catch (e) {} };
 function intentOf(k) { return ((intents[devDeck().name] || {})[k]) || 0; }
+// Each ▲ brings in one more card for that role (the best candidate); each ▼ takes one out
+// (the weakest card in that role). Tapping the other arrow undoes the last step.
 function setIntent(k, v) {
-  const d = (intents[devDeck().name] = intents[devDeck().name] || {});
-  d[k] = d[k] === v ? 0 : v; saveIntent();
+  const name = devDeck().name;
+  const d = (intents[name] = intents[name] || {});
+  const sw = swapOf(); const auto = ((sw.auto = sw.auto || {})[k] = sw.auto[k] || { in: [], out: [] });
+  const cur0 = d[k] || 0;
+  if (v > 0) {
+    if (cur0 < 0) { const n = auto.out.pop(); if (n) { const i = sw.out.indexOf(n); if (i >= 0) sw.out.splice(i, 1); } d[k] = cur0 + 1; }
+    else {
+      if (!COLL) { needColl(); toast("Loading your collection — try again in a moment"); return; }
+      const n = bestFor(k);
+      if (!n) { toast("No more candidates in your collection for that role"); return; }
+      sw.in.push(n); auto.in.push(n); d[k] = cur0 + 1;
+      const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n);
+    }
+  } else {
+    if (cur0 > 0) { const n = auto.in.pop(); if (n) { const i = sw.in.indexOf(n); if (i >= 0) sw.in.splice(i, 1); } d[k] = cur0 - 1; }
+    else {
+      const n = weakestFor(k);
+      if (!n) { toast("No more cards in that role to take out"); return; }
+      sw.out.push(n); auto.out.push(n); d[k] = cur0 - 1;
+    }
+  }
   if (d[k]) devFilter.tags.add(k);
-  benchQuery = null; render();
+  saveIntent(); saveSide(); benchQuery = null; render();
+}
+// The best card from your collection to add for a role: fills it, fits the deck's colours, not already in.
+function bestFor(k) {
+  const { def, dt } = devDeck(); const ci = new Set((dt.ci || "").split("")); const sw = swapOf();
+  const taken = new Set(def.cards.concat(def.commanders, sw.in));
+  const ups = Object.entries(intents[devDeck().name] || {}).filter(([, v]) => v > 0).map(([r]) => r);
+  const near = new Set((dt.near || []).map((x) => x.missing)); const side = new Set(sideOf());
+  let best = null, bs = -1e9;
+  for (const c of COLL.values()) {
+    if (taken.has(c.n) || ![...c.ci].every((x) => ci.has(x)) || !hasRole(c.n, k)) continue;
+    if (k !== "land" && cardInfo(c.n).land) continue;
+    const s = ups.filter((r) => r !== k && hasRole(c.n, r)).length * 3 + (side.has(c.n) ? 4 : 0) + (near.has(c.n) ? 6 : 0) + (c.in.length ? 0 : 2) - Math.min(6, c.cmc);
+    if (s > bs) { bs = s; best = c.n; }
+  }
+  return best;
+}
+// The card to cut for a role: most down-votes first, then fewest up-votes, then the most expensive.
+function weakestFor(k) {
+  const { def, name } = devDeck(); const sw = swapOf(); const v = votes[name] || {};
+  const BASIC = /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/;
+  const left = (n) => def.cards.filter((x) => x === n).length - sw.out.filter((x) => x === n).length;
+  const pool = [...new Set(def.cards)].filter((n) => hasRole(n, k) && left(n) > 0 && (k === "land" || !BASIC.test(n)));
+  if (!pool.length) return null;
+  const score = (n) => ((v[n] || {}).down || 0) * 10 - ((v[n] || {}).up || 0) * 10 + cardInfo(n).cmc;
+  return pool.sort((a, b) => score(b) - score(a))[0];
 }
 let benchQuery = null; // null = follow the votes; a string = typed by hand
 const hasRole = (n, k) => (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k));
@@ -1129,9 +1175,9 @@ function quickFilters() {
 function labRoles() {
   const { def } = devDeck(); const a = def.cards, b = swappedList();
   const cnt = (list, k) => list.filter((n) => hasRole(n, k)).length;
-  const iv = (k, v, sym) => h("button", { class: "iv" + (intentOf(k) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Want more " : "Want fewer ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); devTab = "lab"; render(); } }, sym);
+  const iv = (k, v, sym) => h("button", { class: "iv" + (Math.sign(intentOf(k)) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Want more " : "Want fewer ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); devTab = "lab"; render(); } }, sym, Math.sign(intentOf(k)) === v && Math.abs(intentOf(k)) > 0 ? h("small", null, Math.abs(intentOf(k))) : null);
   const row = ([k, label]) => {
-    const A = cnt(a, k), B = cnt(b, k), d = B - A, want = intentOf(k);
+    const A = cnt(a, k), B = cnt(b, k), d = B - A, want = Math.sign(intentOf(k));
     const pa = atLeastOne(a.length, A, 10), pb = atLeastOne(b.length, B, 10);
     const cls = !d ? "" : want === 0 ? "" : Math.sign(d) === want ? "up" : "down";
     const miss = want !== 0 && !d ? " want" : "";
@@ -1232,7 +1278,7 @@ function devPanel() {
   const labActs = devTab === "lab" ? h("div", { class: "row acts" },
     h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3, onclick: () => { runCompare(); render(); } }, compare ? "Run again" : "Compare"),
     compare ? h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(compareReport()); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report") : null,
-    swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; saveSide(); compare = null; render(); } }, "Clear") : null) : null;
+    swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; s.auto = {}; intents[devDeck().name] = {}; saveIntent(); saveSide(); compare = null; render(); } }, "Clear") : null) : null;
   return h("div", { class: "devpanel" + (devWide() ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab"), tab("sim", "Sim")), h("div", { class: "devbody" }, body), labActs);
 }
 
