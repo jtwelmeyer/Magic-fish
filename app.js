@@ -389,7 +389,7 @@ function whyNot(c) {
 }
 function openCard(c) {
   sheetKind = "sheet";
-  sheet = () => h("div", { class: "sheet" }, bigCard(c), cardActions(c), voteBar(c),
+  sheet = () => h("div", { class: "sheet" }, cardActions(c), bigCard(c), voteBar(c),
     h("button", { class: "btn", onclick: closeSheet }, "Close"));
   render();
 }
@@ -409,7 +409,7 @@ function openCarousel(getCards, i, isHand) {
     sheetIdx = Math.min(sheetIdx, cards.length - 1);
     return h("div", { class: "sheet", style: "padding-left:0;padding-right:0" },
       h("div", { class: "carousel", id: "carousel", onscroll: (e) => { const el = e.currentTarget; sheetIdx = Math.round(el.scrollLeft / el.clientWidth); const n = document.getElementById("cpos"); if (n) n.textContent = `${sheetIdx + 1} of ${cards.length}`; } },
-        cards.map((c) => h("div", { class: "slide" }, bigCard(c), isHand ? planBar(c) : null, cardActions(c), voteBar(c)))),
+        cards.map((c) => h("div", { class: "slide" }, cardActions(c), isHand ? planBar(c) : null, bigCard(c), voteBar(c)))),
       h("div", { class: "row", style: "padding:0 16px" },
         h("button", { class: "btn", "aria-label": "Previous card", disabled: cards.length < 2, onclick: () => slide(-1) }, "‹"),
         h("div", { id: "cpos", class: "muted", style: "flex:1 0 auto;text-align:center;align-self:center;white-space:nowrap" }, `${sheetIdx + 1} of ${cards.length}`),

@@ -98,7 +98,10 @@ select{font:inherit;font-size:17px;min-height:48px;border-radius:10px;border:1.5
 .fly{background:var(--felt-2);border-left:2px solid var(--line);width:min(88vw,380px);height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:calc(12px + env(safe-area-inset-top)) 14px calc(16px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
 .fly .line{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .carousel{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior:contain;scroll-behavior:smooth}
-.slide{flex:0 0 100%;min-width:0;scroll-snap-align:center;display:flex;flex-direction:column;gap:10px;padding:0 16px}
+.carousel{flex:1 1 auto;min-height:0}
+.slide{flex:0 0 100%;min-width:0;scroll-snap-align:center;display:flex;flex-direction:column;gap:10px;padding:0 16px 4px;overflow-y:auto;overscroll-behavior:contain;max-height:100%}
+.slide>*{flex:0 0 auto}
+.big img{max-height:42vh;object-fit:contain}
 .votes,.plans{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .votes .btn{min-width:84px;flex:0 0 auto}
 .plans .btn{flex:1 1 0;min-width:0;padding:8px 4px;font-size:15px}
