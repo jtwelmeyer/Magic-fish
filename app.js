@@ -622,8 +622,8 @@ function renderTable() {
   const dev = isGoldfish();
   const stage = h("div", { class: "stage" },
     dev ? devPanel() : o ? half(o.id, true) : null,
-    dev && devTab === "lab" ? null : h("div", { class: "divider" }),
-    dev && devTab === "lab" ? null : half(mine, false),
+    dev && devWide() ? null : h("div", { class: "divider" }),
+    dev && devWide() ? null : half(mine, false),
     stack,
     panel);
   // Top to bottom: what you look at, then information, then the phase, then the buttons.
@@ -633,7 +633,7 @@ function renderTable() {
   const take = (el) => { if (!el) return; el.remove(); moved.push(...(el.classList.contains("btn") ? [el] : [...el.children])); };
   if (stack) take(stack.querySelector(".acts"));
   if (panel && panel.classList.contains("pickbar")) take(panel.querySelector(".acts"));
-  if (dev && devTab === "lab") { [...tabs.querySelectorAll(".btn")].forEach((b) => b.remove()); take(stage.querySelector(".devpanel > .acts")); }
+  if (dev && (devTab === "lab" || devTab === "sim")) { [...tabs.querySelectorAll(".btn")].forEach((b) => b.remove()); take(stage.querySelector(".devpanel > .acts") || stage.querySelector(".devbody .acts")); }
   if (panel && panel.classList.contains("dock")) {
     const last = panel.lastElementChild;
     if (last && (last.matches(".row") || last.matches("button.btn")) && !last.matches(".hide") && !last.matches(".sub,.ask")) take(last);
@@ -925,7 +925,9 @@ function pickIn() {
 }
 // Odds-tab filter: tap a role row or a colour to narrow the library, graveyard and sideboard rows.
 // Roles combine as "any of"; colours combine as "any of"; a card must pass both.
-const devFilter = { tags: new Set(), colors: new Set() };
+const devFilter = { tags: new Set(), colors: new Set(), types: new Set() };
+const QTYPES = [["Land", "Land"], ["Creature", "Crea"], ["Artifact", "Art"], ["Enchantment", "Ench"], ["Instant", "Inst"], ["Sorcery", "Sorc"], ["Planeswalker", "PW"]];
+const passTypes = (n) => !devFilter.types.size || [...devFilter.types].some((t) => (cardInfo(n).type || "").includes(t));
 function colorsOf(n) { const d = CARDS[n]; const ci = d ? (d.colorIdentity || []).join("") : (COLL && COLL.get(n) ? COLL.get(n).ci : ""); return ci || "C"; }
 function passFilter(n) {
   if (devFilter.tags.size && ![...devFilter.tags].some((k) => (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k)))) return false;
@@ -934,8 +936,9 @@ function passFilter(n) {
 }
 const flip = (set, v) => { set.has(v) ? set.delete(v) : set.add(v); render(); };
 function oddsTable(o, roles) {
-  return h("table", { class: "odds" }, h("tr", null, h("th", null, ""), h("th", null, "Left"), h("th", null, "Next"), h("th", null, "Next 3")),
-    roles.map(([k, label]) => { const r = o.byKey[k]; return h("tr", { class: (r.K ? "" : "none") + (devFilter.tags.has(k) ? " fon" : ""), onclick: () => flip(devFilter.tags, k) }, h("td", null, label), h("td", null, r.K), h("td", null, pct(r.next)), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three)))); }));
+  const iv = (k, v, sym) => h("button", { class: "iv" + (intentOf(k) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Want more " : "Want fewer ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); } }, sym);
+  return h("table", { class: "odds" }, h("tr", null, h("th", null, ""), h("th", null, "Left"), h("th", null, "Next 3"), h("th", null, "")),
+    roles.map(([k, label]) => { const r = o.byKey[k]; return h("tr", { class: (r.K ? "" : "none") + (devFilter.tags.has(k) ? " fon" : ""), onclick: () => { benchQuery = null; flip(devFilter.tags, k); } }, h("td", null, label), h("td", null, r.K), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three))), h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼"))); }));
 }
 function devOdds() {
   const pool = unseenPool(); if (!pool) return null;
@@ -1052,6 +1055,79 @@ function bracketOf(list) {
   return { b, why, gc, two, tutors, extra, mld };
 }
 
+// ---- odds workbench: role intent votes, the deck's cards in that role, and ranked candidates ----
+let intents = (() => { try { return JSON.parse(localStorage.getItem("magicfish.intent") || "{}") || {}; } catch (e) { return {}; } })();
+const saveIntent = () => { try { localStorage.setItem("magicfish.intent", JSON.stringify(intents)); } catch (e) {} };
+function intentOf(k) { return ((intents[devDeck().name] || {})[k]) || 0; }
+function setIntent(k, v) {
+  const d = (intents[devDeck().name] = intents[devDeck().name] || {});
+  d[k] = d[k] === v ? 0 : v; saveIntent();
+  if (d[k]) devFilter.tags.add(k);
+  benchQuery = null; render();
+}
+let benchQuery = null; // null = follow the votes; a string = typed by hand
+const hasRole = (n, k) => (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k));
+function autoQuery() { const up = [...devFilter.tags].filter((k) => intentOf(k) > 0); return up.map((k) => "r:" + k).join(" "); }
+// Candidates from your collection (and sideboard): in the deck's colours, not already in it.
+// Ranked by how many wanted roles they fill, then sideboard/combo ties, then cheaper first.
+function candidates(q) {
+  if (!COLL) return [];
+  const { def, dt } = devDeck(); const ci = new Set((dt.ci || "").split(""));
+  const inDeck = new Set(def.cards.concat(def.commanders));
+  const up = [...devFilter.tags].filter((k) => intentOf(k) > 0);
+  const nearMissing = new Set((dt.near || []).map((x) => x.missing));
+  const side = new Set(sideOf());
+  const typed = benchQuery != null && benchQuery.trim();
+  const terms = typed ? parseQuery(benchQuery.trim()) : [];
+  const out = [];
+  for (const c of COLL.values()) {
+    if (inDeck.has(c.n) || ![...c.ci].every((x) => ci.has(x))) continue;
+    if (typed) { if (!terms.every((t) => matchTerm(c.n, t) !== t.neg)) continue; }
+    else if (!up.length || !up.some((k) => hasRole(c.n, k))) continue;
+    if (devFilter.colors.size && ![...(c.ci || "C")].some((x) => devFilter.colors.has(x))) continue;
+    if (!passTypes(c.n)) continue;
+    const fit = up.filter((k) => hasRole(c.n, k)).length;
+    const score = fit * 10 + (side.has(c.n) ? 4 : 0) + (nearMissing.has(c.n) ? 6 : 0) + (c.in.length ? 0 : 2) - Math.min(6, c.cmc);
+    out.push([score, c.n]);
+  }
+  return out.sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1])).slice(0, 40).map((x) => x[1]);
+}
+// One-tap filters for the search column: the deck's colours and the main card types.
+function quickFilters() {
+  const ci = devDeck().dt.ci || "";
+  return h("div", { class: "quick" },
+    [...(ci || "C"), ...(ci ? ["C"] : [])].map((x) => h("button", { class: "cf" + (devFilter.colors.has(x) ? " on" : ""), "aria-label": "Colour " + x, onclick: () => flip(devFilter.colors, x) }, h("span", { class: "pip " + x }, x))),
+    QTYPES.map(([t, s]) => h("button", { class: "cf tq" + (devFilter.types.has(t) ? " on" : ""), "aria-label": t, onclick: () => flip(devFilter.types, t) }, s)));
+}
+function benchView() {
+  const { def } = devDeck(); const sw = swapOf();
+  const tags = [...devFilter.tags];
+  const label = tags.map((k) => ([...ROLE, ...ROLE2].find((r) => r[0] === k) || [k, k])[1]).join(", ");
+  const current = [...new Set(def.cards)].filter((n) => passFilter(n)).sort((x, y) => cardInfo(x).cmc - cardInfo(y).cmc || x.localeCompare(y));
+  const q = benchQuery != null ? benchQuery : autoQuery();
+  const cands = candidates(q);
+  const input = h("input", { class: "search", type: "search", placeholder: "Search your collection", value: q,
+    oninput: (e) => { benchQuery = e.target.value; if (!benchQuery.trim()) benchQuery = null; clearTimeout(benchView.t); benchView.t = setTimeout(() => { render(); const x = document.querySelector(".bench .search"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 300); } });
+  const tile = (n, on, fn, mark) => h("div", { class: "btile" + (on ? " on" : "") }, nameTile(n, fn, on ? "sel" : ""), on ? h("span", { class: "bmark" }, mark) : null);
+  return h("div", { class: "bench" },
+    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "Now · " + label), h("span", null, current.length)),
+      h("div", { class: "bgrid" }, current.map((n) => tile(n, sw.out.includes(n), () => { toggleIn(sw.out, n); render(); }, "OUT")))),
+    h("div", { class: "bcol" }, input, quickFilters(), h("div", { class: "striphead" }, h("b", null, benchQuery != null ? "Search" : "Candidates"), h("span", null, COLL ? cands.length : "loading…")),
+      h("div", { class: "bgrid" }, cands.map((n) => tile(n, sw.in.includes(n), () => { const sb = sideboards[devDeck().name] || (sideboards[devDeck().name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, "IN")))),
+    sw.out.length || sw.in.length ? h("div", { class: "devsub benchsum" }, `Out ${sw.out.length} · In ${sw.in.length} — compare in Swap lab`) : null);
+}
+// ---- simulator: the 1,000-hand run for the deck as it is ----
+let simResult = null;
+function simView() {
+  const { def, name } = devDeck(); if (!def) return h("div", { class: "muted" }, "No deck data");
+  const r = simResult && simResult.deck === name ? simResult.rows : null;
+  return [r ? h("div", { class: "simgrid" }, Object.entries(r).map(([k, v]) => h("div", { class: "simcell" }, h("span", null, k), h("b", null, fmt(k, v))))) : h("div", { class: "muted" }, "Shuffle this deck 1,000 times and score the openings and first four turns"),
+    h("div", { class: "row acts" }, h("button", { class: "btn gold", onclick: () => { simResult = { deck: name, rows: { ...deckStats(def.cards), ...labRun(def.cards) } }; render(); } }, r ? "Run again" : "Run 1,000 hands"),
+      r ? h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(`Magic fish simulator — ${name} — 1,000 shuffles, on the play\n` + Object.entries(r).map(([k, v]) => `${k}: ${fmt(k, v)}`).join("\n")); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report") : null)];
+}
+
+// Swap lab, the simulator, and the odds workbench take the whole table; the rest share it with the board.
+const devWide = () => devTab === "lab" || devTab === "sim" || (devTab === "odds" && devFilter.tags.size > 0);
 function devPanel() {
   needColl();
   const tab = (k, label) => h("button", { class: "devtab" + (devTab === k ? " on" : ""), onclick: () => { devTab = k; render(); } }, label);
@@ -1067,17 +1143,15 @@ function devPanel() {
       body = [
         h("div", { class: "devline" }, h("span", null, "Land drop next turn"), h("b", { class: o.landDrop >= 0.8 ? "hi" : o.landDrop < 0.5 ? "lo" : "" }, o.landInHand ? "In hand" : pct(o.landDrop))),
         h("div", { class: "oddsgrid" }, oddsTable(o, ROLE), oddsTable(o, ROLE2)),
-        h("div", { class: "colorfilter" }, [...(devDeck().dt.ci || "") || "C", ...((devDeck().dt.ci || "").length ? ["C"] : [])].map((x) => h("button", { class: "cf" + (devFilter.colors.has(x) ? " on" : ""), "aria-label": "Filter " + x, onclick: () => flip(devFilter.colors, x) }, h("span", { class: "pip " + x }, x))),
-          devFilter.tags.size || devFilter.colors.size ? h("button", { class: "cf clear", onclick: () => { devFilter.tags.clear(); devFilter.colors.clear(); render(); } }, "Clear filter") : null),
-        searchBox(),
-        strip("Library", lib.filter((n) => passFilter(n) && passQuery(n)), (n) => openNameCard(n)),
-        strip("Graveyard", grave.filter((n) => passFilter(n) && passQuery(n)), (n) => openNameCard(n)),
-        strip("Sideboard", side.filter((n) => passFilter(n) && passQuery(n)), (n) => openNameCard(n, sideCardButtons(n), whyOf(n)), h("button", { class: "tagadd", "aria-label": "Add to sideboard", onclick: pickIn }, "+"))];
+        devFilter.tags.size || devFilter.colors.size || devFilter.types.size ? h("div", { class: "colorfilter" }, h("button", { class: "cf clear", onclick: () => { devFilter.tags.clear(); devFilter.colors.clear(); devFilter.types.clear(); benchQuery = null; render(); } }, "Clear filter")) : null,
+        devFilter.tags.size ? benchView() : null];
     }
   } else if (devTab === "combos") {
     body = combosView();
   } else if (devTab === "strategy") {
     body = strategyView();
+  } else if (devTab === "sim") {
+    body = simView();
   } else {
     const sw = swapOf(), diff = sw.in.length - sw.out.length;
     const stale = compare && (compare.deck !== devDeck().name || compare.out.join("|") !== sw.out.join("|") || compare.in.join("|") !== sw.in.join("|"));
@@ -1101,7 +1175,7 @@ function devPanel() {
     h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3, onclick: () => { runCompare(); render(); } }, compare ? "Run again" : "Compare"),
     compare ? h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(compareReport()); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report") : null,
     swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; saveSide(); compare = null; render(); } }, "Clear") : null) : null;
-  return h("div", { class: "devpanel" + (devTab === "lab" ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab")), h("div", { class: "devbody" }, body), labActs);
+  return h("div", { class: "devpanel" + (devWide() ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab"), tab("sim", "Sim")), h("div", { class: "devbody" }, body), labActs);
 }
 
 // ---------- slot performance (dev mode card view) ----------

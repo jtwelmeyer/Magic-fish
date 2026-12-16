@@ -240,6 +240,30 @@ table.odds tr.fon td:first-child{box-shadow:inset 4px 0 0 var(--pick)}
 .rslot .dtile{box-shadow:-6px 0 14px rgba(0,0,0,.45)}
 .lrail .zbtn.joined.open{border-color:var(--line);border-right-color:transparent;background:var(--felt-2)}
 .rrail .zbtn.joined.open{border-color:var(--line);border-left-color:transparent;background:var(--felt-2)}
+.devtabs .devtab{font-size:13px;padding:0 2px}
+td.ivs{white-space:nowrap;width:1%}
+.iv{min-width:26px;min-height:28px;padding:0;border-radius:6px;border:1px solid #34503f;background:transparent;color:var(--muted);font-size:12px;margin-left:2px}
+.iv.up{background:#8bd450;color:#0b1210;border-color:#8bd450}.iv.down{background:#ff8a3d;color:#0b1210;border-color:#ff8a3d}
+.bench{display:grid;grid-template-columns:1fr 1fr;gap:8px;min-height:0}
+.bcol{display:flex;flex-direction:column;gap:5px;min-width:0}
+.bgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.btile{position:relative}
+.btile .ntile{width:100%;height:auto}
+.btile .bmark{position:absolute;left:4px;top:4px;background:var(--pick);color:#0b1210;font-weight:800;font-size:11px;padding:1px 5px;border-radius:5px}
+.benchsum{grid-column:1/3}
+.devbody .acts{display:flex;gap:8px}
+.simgrid{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}
+.simcell{display:flex;justify-content:space-between;gap:6px;font-size:13px;padding:3px 0;border-bottom:1px solid #22352c}
+.simcell span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oddsgrid{gap:6px}
+.oddsgrid table.odds td{padding:2px 1px}
+.iv{min-width:22px;min-height:26px;font-size:11px;margin-left:1px}
+.devbody:has(.bench){overflow:hidden}
+.bench{flex:1 1 auto;min-height:0}
+.bcol{overflow-y:auto;min-height:0;overscroll-behavior:contain}
+.bcol .search{position:sticky;top:0;z-index:1}
+.quick{display:flex;flex-wrap:wrap;gap:4px}
+.quick .cf{min-width:34px;min-height:32px;font-size:12px;padding:0 5px}
 </style>
 </head>
 <body>
