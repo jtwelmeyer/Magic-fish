@@ -72,12 +72,20 @@ let toastMsg = null;
 let artOk = true;
 let setup = loadSetup();
 let modes = [];
+let plans = {};          // hand card id -> your turn number you plan to cast it
+let sheetIdx = 0;        // which hand card the large view shows
+let sheetOrder = null;   // hand card ids, frozen while the large view is open
+let votedNow = {};       // card id -> "up"|"down" for this turn, so a second tap undoes
+let votes = loadVotes(); // deck -> card -> { up, down, waiting }
+let deckOf = [];         // deck name for each seat
 let fullControl = false;
 
 function loadSetup() {
   try { const s = JSON.parse(localStorage.getItem("magicfish.setup") || "null"); if (s && Array.isArray(s.seats)) return s; } catch (e) {}
   return { seats: [{ deck: "Double Trigger", mode: "human" }] };
 }
+function loadVotes() { try { return JSON.parse(localStorage.getItem("magicfish.votes") || "{}") || {}; } catch (e) { return {}; } }
+function saveVotes() { try { localStorage.setItem("magicfish.votes", JSON.stringify(votes)); } catch (e) {} }
 function saveSetup() { try { localStorage.setItem("magicfish.setup", JSON.stringify(setup)); } catch (e) {} }
 function toast(msg) { toastMsg = msg; render(); setTimeout(() => { if (toastMsg === msg) { toastMsg = null; render(); } }, 7000); }
 
@@ -88,7 +96,6 @@ function renderSetup(progress) {
   const solo = seats.length === 1;
   return h("div", { class: "setup" },
     h("h1", null, "Magic fish"),
-    h("p", { class: "muted", style: "margin:0" }, "Pick a deck for each seat. With one seat you goldfish against an opponent who never acts. With more, you can pilot every seat yourself."),
     seats.map((s, i) => h("div", { class: "seat" },
       h("h3", null, "Seat " + (i + 1)),
       h("label", { for: "deck" + i }, "Deck",
@@ -96,16 +103,14 @@ function renderSetup(progress) {
           DECKS.map((d) => h("option", { value: d.name, selected: d.name === s.deck }, deckLabel(d))))),
       h("label", { for: "mode" + i }, "Who plays it",
         h("select", { id: "mode" + i, onchange: (e) => { s.mode = e.target.value; saveSetup(); } },
-          [["human", "You"], ["bot", "Random bot (plays cards at random, not a real opponent)"], ["passive", "Nobody (never acts)"]]
+          [["human", "You"], ["bot", "Bot (random plays)"], ["passive", "Idle"]]
             .map(([v, t]) => h("option", { value: v, selected: v === s.mode }, t)))),
       seats.length > 1 ? h("button", { class: "btn ghost", onclick: () => { seats.splice(i, 1); saveSetup(); render(); } }, "Remove this seat") : null)),
     h("div", { class: "row" },
       seats.length < 4 ? h("button", { class: "btn", onclick: () => { seats.push({ deck: DECKS[seats.length % DECKS.length].name, mode: "human" }); saveSetup(); render(); } }, "Add a seat") : null),
     progress
-      ? h("div", { class: "seat" }, h("div", null, progress.text), h("div", { class: "bar" }, h("i", { style: `width:${Math.round((progress.value || 0) * 100)}%` })),
-          h("div", { class: "muted", style: "font-size:14px" }, progress.note || ""))
-      : h("button", { class: "btn gold", onclick: startGame }, solo ? "Deal a goldfish game" : "Deal the game"),
-    h("p", { class: "muted", style: "font-size:13.5px;margin:0" }, "Rules engine: Ironsmith. Card data: Scryfall. Unofficial fan project, not affiliated with Wizards of the Coast."));
+      ? h("div", { class: "seat" }, h("div", null, progress.text), h("div", { class: "bar" }, h("i", { style: `width:${Math.round((progress.value || 0) * 100)}%` })))
+      : h("button", { class: "btn gold", onclick: startGame }, solo ? "Deal a goldfish game" : "Deal the game"));
 }
 
 function buildDeck(def, name) {
@@ -119,21 +124,23 @@ async function startGame() {
   if (chosen.length === 1) chosen.push({ def: chosen[0].def, mode: "passive", dummy: true });
   const names = [];
   chosen.forEach((c) => { let n = c.dummy ? "Goldfish" : c.def.name; let k = 2; while (names.includes(n)) n = `${c.def.name} (${k++})`; names.push(n); });
-  let prog = { text: "Downloading the rules engine (21 MB, first time only per visit)…", value: 0 };
+  let prog = { text: "Loading the rules engine…", value: 0 };
   const show = () => { app.replaceChildren(renderSetup(prog)); };
   onProgress = (m) => {
-    if (m.stage === "download") prog = { text: "Downloading the rules engine (21 MB)…", value: m.value };
+    if (m.stage === "download") prog = { text: "Loading the rules engine…", value: m.value };
     else prog = { text: "Starting the engine…", value: 1 };
     show();
   };
   show();
   try {
     await call("boot");
-    prog = { text: "Teaching the engine your cards…", value: 1, note: "The first game with a deck can take up to a minute on a phone. Later games with the same deck start at once." };
+    prog = { text: "Reading your cards…", value: 1 };
     show();
     const seed = Math.floor(Math.random() * 2000000000) + 1;
     log = [];
     modes = chosen.map((c) => c.mode);
+    deckOf = chosen.map((c) => c.def.name);
+    plans = {}; votedNow = {}; sheetIdx = 0;
     await call("options", { fullControl });
     cur = await call("start", { names, decks: chosen.map((c, i) => buildDeck(c.def, names[i])), life: 40, seed, modes: chosen.map((c) => c.mode) });
     takeLog();
@@ -151,7 +158,7 @@ async function answer(output, note) {
   const p = cur.prompt;
   busy = true; sheet = null; render();
   try {
-    if (note) log.push(`Turn ${gv().turn}: ${playerName(cur.seat)} — ${note}`);
+    if (note) log.push(`Turn ${turnsOf(gv().activePlayerId) || 1}: ${playerName(cur.seat)} — ${note}`);
     cur = await call("respond", { seat: cur.seat, promptId: p.promptId, type: p.input.type, output });
     takeLog();
   } catch (e) {
@@ -164,6 +171,10 @@ async function answer(output, note) {
 // ---------- lookups ----------
 const gv = () => cur.state.gameView;
 const me = () => "player-" + cur.seat;
+const turnsOf = (pid) => ((cur && cur.playerTurn) || {})[pid] || 0;
+// The turn number a plan of "this turn" means: your current turn, or your next one.
+const planBase = () => (gv().activePlayerId === me() ? Math.max(1, turnsOf(me())) : turnsOf(me()) + 1);
+const humans = () => modes.filter((m) => m === "human").length;
 const playerName = (seat) => (gv().players[seat] || {}).name || "Seat " + (seat + 1);
 const playerById = (id) => gv().players.find((p) => p.id === id);
 function zoneCards(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); return z ? z.cards : []; }
@@ -195,6 +206,71 @@ function actionLabel(a) {
   return a.description || "Activate ability";
 }
 
+// ---------- hand order, plans and votes ----------
+function costOf(c) {
+  const syms = String(c.effectiveManaCost || c.manaCost || "").match(/\{[^}]+\}/g) || [];
+  return syms.reduce((n, s) => n + (/^\{\d+\}$/.test(s) ? Number(s.slice(1, -1)) : /^\{X\}$/.test(s) ? 0 : 1), 0);
+}
+const isLand = (c) => (c.types || []).includes("Land");
+// Left to right: unplanned cards from most to least expensive, lands, then planned cards
+// from latest to soonest, so the cards you mean to play next sit under your thumb.
+function sortedHand() {
+  const hand = zoneCards("hand", me()).filter((c) => c.visibility !== "hidden");
+  for (const id of Object.keys(plans)) if (!hand.some((c) => c.id === id)) delete plans[id];
+  const key = (c) => {
+    const p = plans[c.id];
+    if (p != null) return [2, -p, 0];
+    if (isLand(c)) return [1, 0, 0];
+    return [0, -costOf(c), 0];
+  };
+  return hand.slice().sort((x, y) => { const a = key(x), b = key(y); return a[0] - b[0] || a[1] - b[1] || x.identity.name.localeCompare(y.identity.name); });
+}
+function planTag(c) {
+  const p = plans[c.id]; if (p == null) return null;
+  const overdue = p < planBase();
+  return h("span", { class: "tag" + (overdue ? " bad" : " plan") }, overdue ? "Overdue" : "Turn " + p);
+}
+function availableMana() {
+  const p = cur.prompt;
+  const acts = p && (p.input.type === "chooseAction" || p.input.type === "payManaCost") ? p.input.actions : [];
+  const pool = Object.values((playerById(me()) || {}).manaPool || {}).reduce((x, y) => x + y, 0);
+  return new Set(acts.filter((a) => a.isManaAbility || a.producedMana).map((a) => a.cardId)).size + pool;
+}
+function voteTally(name) { const d = votes[deckOf[cur.seat]] || {}; return d[name] || { up: 0, down: 0, waiting: 0 }; }
+function vote(c, dir) {
+  const deck = deckOf[cur.seat] || "Unknown deck";
+  const d = (votes[deck] = votes[deck] || {});
+  const t = (d[c.identity.name] = d[c.identity.name] || { up: 0, down: 0, waiting: 0 });
+  const k = c.id + ":" + turnsOf(me());
+  const prev = votedNow[k];
+  if (prev) { t[prev.dir]--; if (prev.waiting) t.waiting--; delete votedNow[k]; }
+  if (!prev || prev.dir !== dir) {
+    const waiting = dir === "up" && !isLand(c) && costOf(c) + (c.commanderTax || 0) > availableMana();
+    t[dir]++; if (waiting) t.waiting++;
+    votedNow[k] = { dir, waiting };
+  }
+  saveVotes(); render();
+}
+async function exportVotes() {
+  const text = JSON.stringify(votes, null, 1);
+  try { await navigator.clipboard.writeText(text); toast("Card votes copied. Paste them to Claude to add them to your Decks sheet."); }
+  catch (e) { toast("Could not copy. Your browser blocked the clipboard."); }
+}
+function voteBar(c) {
+  const t = voteTally(c.identity.name);
+  const mine = votedNow[c.id + ":" + turnsOf(me())];
+  return h("div", { class: "votes" },
+    h("button", { class: "btn" + (mine && mine.dir === "up" ? " on" : ""), "aria-label": "Vote up", onclick: () => vote(c, "up") }, "▲ ", t.up),
+    h("button", { class: "btn" + (mine && mine.dir === "down" ? " on" : ""), "aria-label": "Vote down", onclick: () => vote(c, "down") }, "▼ ", t.down),
+    t.waiting ? h("span", { class: "muted", style: "font-size:13px" }, `${t.waiting} while waiting on mana`) : null);
+}
+function planBar(c) {
+  const base = planBase();
+  const opts = [["This turn", base], ["Next", base + 1], ["+2", base + 2], ["+3", base + 3], ["None", null]];
+  return h("div", { class: "plans" }, h("span", { class: "muted" }, "Plan"),
+    opts.map(([label, t]) => h("button", { class: "btn" + ((plans[c.id] ?? null) === t ? " on" : ""), onclick: () => { if (t == null) delete plans[c.id]; else plans[c.id] = t; render(); } }, label)));
+}
+
 // ---------- card drawing ----------
 function tile(c, opts = {}) {
   if (c.visibility === "hidden") return h("div", { class: "hidden-count" }, "Hidden card");
@@ -206,6 +282,7 @@ function tile(c, opts = {}) {
   if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " damage"));
   for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
   if (c.commanderTax) tags.push(h("span", { class: "tag" }, `Tax ${c.commanderTax}`));
+  if (opts.hand) { const p = planTag(c); if (p) tags.push(p); }
   const cls = ["tile", colorClass(c), c.tapped ? "tapped" : "", acts.some((x) => isReal(x) && !cantPay.has(x.cardId + ":" + gv().turn + ":" + gv().step)) ? "can" : "", opts.selected ? "sel" : ""].join(" ");
   return h("button", { class: cls, onclick: opts.onclick || (() => openCard(c)) },
     h("span", { class: "nm" }, c.identity.name),
@@ -226,16 +303,42 @@ function bigCard(c) {
     c.power != null ? h("div", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
     img);
 }
+function cardActions(c) {
+  const acts = actionsFor(c.id);
+  return acts.length ? h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => answer({ type: "act", actionId: a.id }, actionLabel(a)) }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null))) : null;
+}
 function openCard(c) {
+  sheet = () => h("div", { class: "sheet" }, bigCard(c), cardActions(c), voteBar(c),
+    h("button", { class: "btn", onclick: closeSheet }, "Close"));
+  render();
+}
+// Hand cards open in a sideways carousel: swipe to the next card.
+function openHand(i) {
+  sheetIdx = i;
+  sheetOrder = sortedHand().map((c) => c.id);
   sheet = () => {
-    const acts = actionsFor(c.id);
-    return h("div", { class: "sheet" },
-      bigCard(c),
-      acts.length ? h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => answer({ type: "act", actionId: a.id }, actionLabel(a)) }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null)))
-        : h("div", { class: "muted" }, cur.prompt && cur.prompt.input.type === "chooseAction" ? "Nothing you can do with this card right now." : ""),
-      h("button", { class: "btn", onclick: closeSheet }, "Close"));
+    // Keep the order the view opened with, so planning a card does not move it under your finger.
+    const now = sortedHand();
+    const byId = new Map(now.map((c) => [c.id, c]));
+    const hand = [...sheetOrder.map((id) => byId.get(id)).filter(Boolean), ...now.filter((c) => !sheetOrder.includes(c.id))];
+    if (!hand.length) return h("div", { class: "sheet" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
+    sheetIdx = Math.min(sheetIdx, hand.length - 1);
+    return h("div", { class: "sheet", style: "padding-left:0;padding-right:0" },
+      h("div", { class: "carousel", id: "carousel", onscroll: (e) => { const el = e.currentTarget; sheetIdx = Math.round(el.scrollLeft / el.clientWidth); const n = document.getElementById("cpos"); if (n) n.textContent = `${sheetIdx + 1} of ${hand.length}`; } },
+        hand.map((c) => h("div", { class: "slide" }, bigCard(c), planBar(c), cardActions(c), voteBar(c)))),
+      h("div", { class: "row", style: "padding:0 16px" },
+        h("button", { class: "btn", "aria-label": "Previous card", disabled: hand.length < 2, onclick: () => slide(-1) }, "‹"),
+        h("div", { id: "cpos", class: "muted", style: "flex:1 0 auto;text-align:center;align-self:center;white-space:nowrap" }, `${sheetIdx + 1} of ${hand.length}`),
+        h("button", { class: "btn", "aria-label": "Next card", disabled: hand.length < 2, onclick: () => slide(1) }, "›")),
+      h("div", { style: "padding:0 16px" }, h("button", { class: "btn", style: "width:100%", onclick: closeSheet }, "Close")));
   };
   render();
+}
+function slide(d) {
+  const el = document.getElementById("carousel"); if (!el) return;
+  const n = el.children.length;
+  sheetIdx = Math.max(0, Math.min(n - 1, sheetIdx + d));
+  el.scrollTo({ left: sheetIdx * el.clientWidth, behavior: "smooth" });
 }
 function openList(title, cards) {
   sheet = () => h("div", { class: "sheet" }, h("h2", null, title),
@@ -253,13 +356,13 @@ function openMenu() {
   sheet = () => h("div", { class: "sheet" }, h("h2", null, "Menu"),
     h("button", { class: "btn", onclick: openLog }, "Game log"),
     h("button", { class: "btn" + (fullControl ? " on" : ""), onclick: async () => { fullControl = !fullControl; try { await call("options", { fullControl }); } catch (e) {} render(); } },
-      fullControl ? "Stopping at every step — tap to turn off" : "Stop at every step (for instant-speed plays)"),
-    h("div", { class: "muted", style: "font-size:14px" }, "Normally the table passes for you when there is nothing to decide, and stops in your main phases, for attacks and blocks, and when an opponent’s spell is on the stack."),
+      fullControl ? "Stop at every step: on" : "Stop at every step: off"),
+    h("button", { class: "btn", onclick: exportVotes }, "Copy card votes"),
     h("button", { class: "btn danger", onclick: () => { cur = null; sheet = null; render(); } }, "Leave this game"),
     h("button", { class: "btn", onclick: closeSheet }, "Close"));
   render();
 }
-function closeSheet() { sheet = null; render(); }
+function closeSheet() { sheet = null; sheetOrder = null; render(); }
 
 // ---------- table ----------
 function renderTable() {
@@ -267,7 +370,9 @@ function renderTable() {
   const active = playerById(g.activePlayerId);
   const top = h("div", { class: "top" },
     h("div", { class: "line" },
-      h("div", { class: "where" }, `Turn ${g.turn} · ${STEP[g.step] || g.step}`),
+      h("div", { class: "where" }, g.activePlayerId === mine || humans() > 1
+        ? `${humans() > 1 ? (active ? active.name + " · " : "") : ""}Turn ${turnsOf(g.activePlayerId) || 1} · ${STEP[g.step] || g.step}`
+        : `${active ? active.name : ""} · ${STEP[g.step] || g.step}`),
       h("button", { class: "btn ghost", style: "min-height:40px;padding:6px 12px", onclick: openMenu, "aria-label": "Menu" }, "Menu")),
     h("div", { class: "chips" }, g.players.map((p) => {
       const pool = Object.entries(p.manaPool || {}).filter(([, n]) => n > 0);
@@ -284,7 +389,7 @@ function renderTable() {
     if (!bf.length && modes[g.players.indexOf(p)] === "passive") continue;
     sections.push(h("div", { class: "zone" },
       h("h3", null, h("span", null, p.name + "’s side"), h("span", null, `${zoneCount("library", p.id)} library · ${zoneCount("graveyard", p.id)} graveyard`)),
-      bf.length ? h("div", { class: "grid" }, bf.map((c) => tile(c))) : h("div", { class: "hidden-count" }, "No permanents.")));
+      bf.length ? h("div", { class: "grid" }, bf.map((c) => tile(c))) : null));
   }
   if (g.stack.length) {
     sections.push(h("div", { class: "zone" }, h("h3", null, "Stack (top resolves first)"),
@@ -294,23 +399,23 @@ function renderTable() {
   const bf = battlefieldOf(mine);
   const lands = bf.filter((c) => (c.types || []).includes("Land") && !(c.types || []).includes("Creature"));
   const others = bf.filter((c) => !lands.includes(c));
-  sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your permanents"), h("span", null, others.length || "")),
-    others.length ? h("div", { class: "grid" }, others.map((c) => tile(c))) : h("div", { class: "hidden-count" }, "None yet.")));
-  sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your lands"), h("span", null, lands.length ? `${lands.filter((c) => !c.tapped).length} of ${lands.length} untapped` : "")),
-    lands.length ? h("div", { class: "grid" }, lands.map((c) => tile(c))) : h("div", { class: "hidden-count" }, "None yet.")));
+  if (others.length) sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your permanents"), h("span", null, others.length)),
+    h("div", { class: "grid" }, others.map((c) => tile(c)))));
+  if (lands.length) sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your lands"), h("span", null, `${lands.filter((c) => !c.tapped).length} of ${lands.length} untapped`)),
+    h("div", { class: "grid" }, lands.map((c) => tile(c)))));
   const cmd = zoneCards("command", mine).filter((c) => c.visibility !== "hidden");
   const gy = zoneCards("graveyard", mine).filter((c) => c.visibility !== "hidden");
   const ex = zoneCards("exile", mine).filter((c) => c.visibility !== "hidden");
-  sections.push(h("div", { class: "zone" }, h("h3", null, "Command zone"),
-    cmd.length ? h("div", { class: "grid hand" }, cmd.map((c) => tile(c, { full: true }))) : h("div", { class: "hidden-count" }, "Empty."),
+  sections.push(h("div", { class: "zone" }, cmd.length ? [h("h3", null, "Command zone"),
+    h("div", { class: "grid hand" }, cmd.map((c) => tile(c, { full: true })))] : null,
     h("div", { class: "row", style: "margin-top:8px" },
       h("button", { class: "btn ghost", onclick: () => openList("Your graveyard", gy) }, `Graveyard (${zoneCount("graveyard", mine)})`),
       h("button", { class: "btn ghost", onclick: () => openList("Your exile", ex) }, `Exile (${zoneCount("exile", mine)})`),
       h("button", { class: "btn ghost", disabled: true }, `Library (${zoneCount("library", mine)})`))));
-  const hand = zoneCards("hand", mine).filter((c) => c.visibility !== "hidden");
+  const hand = sortedHand();
   const strip = h("div", { class: "handstrip" },
     h("div", { class: "handlabel" }, `Your hand · ${hand.length}`),
-    hand.length ? h("div", { class: "handrow", id: "handrow" }, hand.map((c) => tile(c, { hand: true }))) : h("div", { class: "muted", style: "font-size:14px;padding:0 12px 6px" }, "No cards in hand."));
+    hand.length ? h("div", { class: "handrow", id: "handrow" }, hand.map((c, i) => tile(c, { hand: true, onclick: () => openHand(i) }))) : null);
 
   return [top, h("div", { class: "table", id: "table" }, sections), strip, renderDock()];
 }
@@ -344,7 +449,7 @@ function renderDock() {
   if (!cur.prompt) return h("div", { class: cls }, h("div", { class: "ask" }, "Waiting for the engine…"));
   const inp = cur.prompt.input;
   const who = playerName(cur.seat);
-  const head = h("div", { class: "sub" }, "Deciding: ", h("b", null, who));
+  const head = humans() > 1 ? h("div", { class: "sub" }, "Deciding: ", h("b", null, who)) : null;
   const D = (...kids) => h("div", { class: cls }, head, kids);
 
   switch (inp.type) {
@@ -364,7 +469,9 @@ function renderDock() {
 
     case "chooseAction": {
       const g = gv();
-      const acts = inp.actions.filter(isReal);
+      const handIds = new Set(zoneCards("hand", me()).map((c) => c.id));
+      const all = inp.actions.filter(isReal);
+      const acts = all.filter((a) => !handIds.has(a.cardId));
       const manaActs = inp.actions.filter((a) => a.type === "activateAbility" && a.isManaAbility);
       const undo = inp.actions.filter((a) => a.type === "undoMana");
       const s = ensureSel(() => ({ showMana: false }));
@@ -382,9 +489,9 @@ function renderDock() {
         return need > sourcesLeft;
       };
       acts.sort((x, y) => short(x) - short(y));
-      const ready = acts.filter((a) => !short(a)).length;
+      const ready = all.filter((a) => !short(a)).length;
       return D(
-        h("div", { class: "ask" }, ready ? `You can do ${ready} thing${ready > 1 ? "s" : ""}` : "Nothing to play right now"),
+        h("div", { class: "ask" }, ready ? `${ready} playable` : "Nothing playable"),
         acts.length ? h("div", { class: "acts" }, acts.map((a) => h("button", { class: short(a) ? "btn ghost" : "btn gold", title: short(a) ? "Not enough mana right now" : null, onclick: () => answer({ type: "act", actionId: a.id }, a.type === "cast" ? actionLabel(a) : nameOf(a.cardId) + ": " + actionLabel(a)) },
           a.type === "cast" ? mana(actionLabel(a)) : [h("b", null, nameOf(a.cardId)), ": ", mana(actionLabel(a))],
           short(a) ? h("small", { style: "display:block;font-weight:400" }, "not enough mana") : null))) : null,
@@ -552,7 +659,8 @@ function render() {
   const table = document.getElementById("table");
   const scroll = table ? table.scrollTop : 0;
   const hr = document.getElementById("handrow");
-  const hscroll = hr ? hr.scrollLeft : 0;
+  const hFromRight = hr ? hr.scrollWidth - hr.clientWidth - hr.scrollLeft : 0;
+  const car = document.getElementById("carousel");
   const kids = cur ? renderTable() : [renderSetup(null)];
   if (sheet) kids.push(h("div", { class: "veil", onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
   if (toastMsg) kids.push(h("div", { class: "toast", role: "alert", onclick: () => { toastMsg = null; render(); } }, toastMsg));
@@ -560,7 +668,9 @@ function render() {
   const t2 = document.getElementById("table");
   if (t2) t2.scrollTop = scroll;
   const hr2 = document.getElementById("handrow");
-  if (hr2) hr2.scrollLeft = hscroll;
+  if (hr2) hr2.scrollLeft = hr2.scrollWidth - hr2.clientWidth - hFromRight;
+  const car2 = document.getElementById("carousel");
+  if (car2) { car2.style.scrollBehavior = "auto"; car2.scrollLeft = sheetIdx * car2.clientWidth; car2.style.scrollBehavior = ""; }
 }
 
 async function main() {

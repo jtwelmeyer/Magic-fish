@@ -6,6 +6,8 @@ let game = null;
 let seats = []; // "human" | "passive" | "bot"
 let autoLog = [];
 let opts = { fullControl: false };
+let turnOwner = {};   // engine turn number -> active player id, to count each player's own turns
+let stoppedMain = ""; // "seat:turn" once we have stopped in that main phase 1
 let rnd = 1;
 const rand = () => (rnd = (rnd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 const seatOf = (playerId) => Number(String(playerId).split("-")[1]);
@@ -39,6 +41,8 @@ async function boot() {
 function start({ names, decks, life, seed, modes }) {
   seats = modes;
   autoLog = [];
+  turnOwner = {};
+  stoppedMain = "";
   rnd = (seed * 7919 + 13) & 0x7fffffff || 1;
   const cfg = { playerNames: names, startingLife: life, decks, seed, format: "commander" };
   const v = game.validateManabrewMatchConfig(cfg);
@@ -48,6 +52,14 @@ function start({ names, decks, life, seed, modes }) {
 }
 
 // Find the seat that must decide now, with that seat's view of the table.
+// How many turns each player has had so far, counting the current one.
+function playerTurn(gv) {
+  turnOwner[gv.turn] = gv.activePlayerId;
+  const counts = {};
+  for (const [t, p] of Object.entries(turnOwner)) if (Number(t) <= gv.turn) counts[p] = (counts[p] || 0) + 1;
+  return counts;
+}
+
 function pending() {
   let first = null;
   for (let p = 0; p < seats.length; p++) {
@@ -77,7 +89,7 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
         if (acts.length && rand() < 0.8) {
           const lands = acts.filter((a) => a.type === "cast" && /^Play /.test(a.label || ""));
           const a = lands[0] || acts[Math.floor(rand() * acts.length)];
-          autoLog.push(`Turn ${gv.turn}: ${who} — ${a.label || cardName(gv, a.cardId) + ": " + (a.description || "ability")}`);
+          autoLog.push(`Turn ${playerTurn(gv)[gv.activePlayerId] || 1}: ${who} — ${a.label || cardName(gv, a.cardId) + ": " + (a.description || "ability")}`);
           return { type: "act", actionId: a.id };
         }
       }
@@ -86,7 +98,7 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
     case "payManaCost": return repeatedPay ? { type: "cancel" } : { type: "pay", auto: true };
     case "chooseAttackers": {
       const a = bot ? inp.attackers.filter(() => rand() < 0.7) : inp.attackers.filter((x) => x.mustAttack);
-      if (a.length) autoLog.push(`Turn ${gv.turn}: ${who} attacks with ${a.map((x) => cardName(gv, x.attackerId)).join(", ")}`);
+      if (a.length) autoLog.push(`Turn ${playerTurn(gv)[gv.activePlayerId] || 1}: ${who} attacks with ${a.map((x) => cardName(gv, x.attackerId)).join(", ")}`);
       return { type: "declareAttackers", assignments: a.map((x) => ({ attackerId: x.attackerId, targetId: x.validTargetIds[Math.floor(rand() * x.validTargetIds.length)] })) };
     }
     case "chooseBlockers": {
@@ -136,10 +148,11 @@ function advance() {
     const { seat, view } = pending();
     const gv = view.state.gameView;
     if (seat < 0 || gv.gameOver || (view.prompt && view.prompt.input.type === "gameOver")) {
-      return { seat: seat < 0 ? 0 : seat, state: view.state, prompt: null, over: true, log: autoLog.splice(0) };
+      return { seat: seat < 0 ? 0 : seat, state: view.state, prompt: null, over: true, log: autoLog.splice(0), playerTurn: playerTurn(gv) };
     }
     const inp = view.prompt.input;
     const mode = seats[seat];
+    const pt = playerTurn(gv);
     if (mode === "human") {
       // Unless the player asked to stop at every step, pass for them where there is nothing
       // to decide: no stack and not their own main phase, or a stack they cannot or need not answer.
@@ -148,7 +161,10 @@ function advance() {
         const real = inp.actions.filter((a) => a.type === "cast" || (a.type === "activateAbility" && !a.isManaAbility));
         const floating = inp.actions.some((a) => a.type === "undoMana");
         const main = gv.activePlayerId === mine && (gv.step === "main1" || gv.step === "main2");
-        const quiet = gv.stack.length
+        // Always stop at the start of your own first main phase, so you see every draw.
+        const firstMain = !gv.stack.length && gv.activePlayerId === mine && gv.step === "main1" && stoppedMain !== seat + ":" + gv.turn;
+        if (firstMain) stoppedMain = seat + ":" + gv.turn;
+        const quiet = firstMain ? false : gv.stack.length
           ? real.length === 0 || gv.stack.every((s) => s.controllerId === mine)
           : !(main && real.length > 0);
         if (quiet && !floating) {
@@ -156,7 +172,7 @@ function advance() {
           continue;
         }
       }
-      return { seat, state: view.state, prompt: view.prompt, over: false, log: autoLog.splice(0) };
+      return { seat, state: view.state, prompt: view.prompt, over: false, log: autoLog.splice(0), playerTurn: pt };
     }
     const key = inp.type === "payManaCost" ? seat + ":" + inp.cardId : null;
     const out = autoAnswer(inp, gv, seat, mode, key !== null && key === lastPay);
