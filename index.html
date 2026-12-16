@@ -62,6 +62,21 @@ h1,h2,h3{font-family:var(--display);font-weight:700;margin:0;text-wrap:balance;l
 .veil.light{background:rgba(5,10,8,.2)}
 .sheet.compact .row{display:flex;gap:8px;flex-wrap:wrap}
 .sheet.compact .row .btn{flex:1 1 auto}
+.mini.tgt,.tile.tgt,.stackitem.tgt{border:4px solid var(--pick);box-shadow:0 0 0 2px #0b1210,0 0 14px var(--pick);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 2px #0b1210,0 0 4px var(--pick)}}
+.oppbar .who.tgt{outline:3px solid var(--pick);outline-offset:2px;border-radius:10px;cursor:pointer;animation:pulse 1.2s ease-in-out infinite}
+.pickbar{position:absolute;left:0;right:0;bottom:0;z-index:6;background:var(--felt-2);border-top:3px solid var(--pick);border-radius:16px 16px 0 0;padding:8px 10px;display:flex;flex-direction:column;gap:6px;box-shadow:0 -6px 24px rgba(0,0,0,.5);animation:rise .2s ease-out}
+@keyframes rise{from{transform:translateY(100%)}to{transform:none}}
+.pickname{display:flex;align-items:baseline;gap:8px;background:none;border:0;color:var(--ink);text-align:left;padding:2px 0;cursor:pointer;min-width:0}
+.pickname b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:16px}
+.pickname span{color:var(--pick);font-weight:700;white-space:nowrap}
+.pickbar .row{display:flex;gap:8px}
+.pickbar .row.wrap{flex-wrap:wrap}
+.pickbar .row .btn{flex:1 1 auto}
+.pickbar .btn.tgt{border:3px solid var(--pick)}
+.pickbar .btn.tgt.on{background:#12303b}
+.veil.away{background:transparent;transition:background .2s}
+.veil.away>*{transform:translateY(100%);transition:transform .2s ease-in}
 </style>
 </head>
 <body>
@@ -205,7 +220,7 @@ select{font:inherit;font-size:17px;min-height:48px;border-radius:10px;border:1.5
 .zbtn .zl{font-size:11px}
 .zbtn b{font-size:17px}
 .field{display:flex;flex-direction:column;gap:6px;min-width:0;min-height:0}
-.frow{flex:1 1 0;min-height:0;display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;align-items:stretch;border-radius:10px;background:rgba(255,255,255,.03);padding:3px}
+.frow{flex:1 1 0;min-height:0;display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;align-items:stretch;padding:3px}
 .frow .empty{margin:auto;color:#4f6b5d;font-size:12.5px}
 .mini{flex:0 0 86px;min-width:0;display:flex;flex-direction:column;gap:2px;text-align:left;background:var(--card);color:var(--card-ink);border:2px solid transparent;border-left:6px solid #b9b2a0;border-radius:8px;padding:4px 5px;overflow:hidden;cursor:pointer}
 .mini .nm{font-family:var(--display);font-weight:700;font-size:12.5px;line-height:1.12;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

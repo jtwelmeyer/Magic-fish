@@ -340,7 +340,7 @@ function tile(c, opts = {}) {
   if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " damage"));
   for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
   if (c.commanderTax) tags.push(h("span", { class: "tag" }, `Tax ${c.commanderTax}`));
-  const cls = ["tile", colorClass(c), c.tapped ? "tapped" : "", acts.some((x) => isReal(x) && !cantPay.has(x.cardId + ":" + gv().turn + ":" + gv().step)) ? "can" : "", opts.selected ? "sel" : ""].join(" ");
+  const cls = ["tile", opts.cls || "", colorClass(c), c.tapped ? "tapped" : "", acts.some((x) => isReal(x) && !cantPay.has(x.cardId + ":" + gv().turn + ":" + gv().step)) ? "can" : "", opts.selected ? "sel" : ""].join(" ");
   return h("button", { class: cls, onclick: opts.onclick || (() => openCard(c)) },
     h("span", { class: "nm" }, c.identity.name),
     opts.full ? h("span", { class: "ty" }, mana(c.manaCost), c.manaCost ? " · " : "", typeLine(c)) : null,
@@ -364,7 +364,7 @@ function bigCard(c, o = {}) {
 }
 function cardActions(c) {
   const acts = actionsFor(c.id).filter((a) => !cantPay.has(a.cardId + ":" + gv().turn + ":" + gv().step));
-  if (acts.length) return h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => { closeSheet(); answer({ type: "act", actionId: a.id }, actionLabel(a)); } }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null)));
+  if (acts.length) return h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => slideAway(() => answer({ type: "act", actionId: a.id }, actionLabel(a))) }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null)));
   // Nothing offered: show the button anyway, greyed, with the reason, so it is clear why.
   const inHand = zoneCards("hand", me()).some((x) => x.id === c.id);
   if (!inHand) return null;
@@ -505,7 +505,7 @@ function half(pid, mirrored) {
     const cards = groupCards(pid, k);
     if (ci && (k === "crea" || cards.some((c) => ci.members.includes(c.id) || ci.targetable.has(c.id)))) return combatRow(pid, k, cards, ci, mirrored);
     return h("div", { class: "frow", id: `row-${pid}-${k}` },
-      cards.length ? cards.map((c, i) => mini(c, () => openGroup(pid, k, i))) : h("span", { class: "empty" }, GROUPS[k].label));
+      cards.map((c, i) => mini(c, () => pickTap(c) || openGroup(pid, k, i), pickCls(c))));
   }));
   const rrail = h("div", { class: "rrail" }, zones.map((z) => {
     const live = mineSide && zoneActs(z).length > 0;
@@ -532,9 +532,9 @@ function renderTray() {
     h("div", { class: "trayhead" }, h("b", null, `${title} · ${total}`), t.fresh ? h("span", { class: "muted" }, ` · ${t.fresh.size} milled`) : null,
       h("button", { class: "btn ghost", "aria-label": "Close", onclick: () => { tray = null; render(); } }, "✕")),
     h("div", { class: "trayrow", id: "trayrow" },
-      cards.map((c, i) => h("div", { class: "trayitem" + (fresh(c) ? " fresh" : "") }, tile(c, { full: true, onclick: () => openCarousel(() => trayCards(t), i, false) }))),
+      cards.map((c, i) => h("div", { class: "trayitem" + (fresh(c) ? " fresh" : "") }, tile(c, { full: true, selected: pickChosen(c.id), cls: pickCls(c).cls, onclick: () => pickTap(c) || openCarousel(() => trayCards(t), i, false) }))),
       hidden > 0 ? h("div", { class: "facedown" }, `${hidden} face down`) : null,
-      !total ? h("span", { class: "empty" }, "Empty") : null));
+      null));
 }
 // Milling: the engine worker reports cards that went from a library to a graveyard. That
 // graveyard's tray opens and the cards land one at a time.
@@ -560,7 +560,7 @@ function renderTable() {
   const pool = (p) => Object.entries(p.manaPool || {}).filter(([, n]) => n > 0).map(([c, n]) => [...Array(Math.min(n, 9))].map(() => h("span", { class: "pip " + c }, c)));
   const oppBar = h("div", { class: "oppbar" },
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Previous opponent", onclick: () => { oppIdx = (oppIdx + opps.length - 1) % opps.length; render(); } }, "‹") : h("span", { class: "nav" }),
-    h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") }, o ? [h("b", { class: "nmx", style: (() => { const ci = combatInfo(); const col = ci && ci.color.get(o.id); return col ? `box-shadow:inset 0 -4px 0 ${col};padding:0 4px` : null; })() }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} cards`, pool(o))] : ""),
+    h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") + (o && pickInfo() && pickInfo().cands.has(o.id) ? " tgt" : ""), onclick: () => { const p = pickInfo(); if (o && p && p.cands.has(o.id)) p.pick(o.id); } }, o ? [h("b", { class: "nmx", style: (() => { const ci = combatInfo(); const col = ci && ci.color.get(o.id); return col ? `box-shadow:inset 0 -4px 0 ${col};padding:0 4px` : null; })() }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} cards`, pool(o))] : ""),
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Next opponent", onclick: () => { oppIdx = (oppIdx + 1) % opps.length; render(); } }, "›") : h("span", { class: "nav" }),
     h("button", { class: "btn ghost menu", onclick: openMenu, "aria-label": "Menu" }, "☰"));
   const stack = g.stack.length ? stackPane(g) : null;
@@ -600,8 +600,8 @@ function stackPane(g) {
   const who = (s) => (playerById(s.controllerId) || {}).name || "";
   const top = items[0];
   return h("div", { class: "stackbox" + (top && top.controllerId === me() ? " mineTop" : "") },
-    h("div", { class: "sthead" }, h("b", null, "Stack"), items.length > 1 ? h("span", { class: "muted" }, " · top resolves first") : null),
-    items.map((s, i) => h("button", { class: "stackitem" + (i === 0 ? " top" : ""), onclick: () => openCard(s) },
+    h("div", { class: "sthead" }, h("b", null, "Stack")),
+    items.map((s, i) => h("button", { class: "stackitem" + (i === 0 ? " top" : "") + (pickCls(s).cls ? " " + pickCls(s).cls : ""), onclick: () => pickTap(s) || openCard(s) },
       h("span", { class: "muted" }, who(s) + (s.kind === "ability" || s.isAbility ? " · ability of" : " · casting")), h("b", null, s.identity ? s.identity.name : "Ability"))),
     mineToAnswer ? h("div", { class: "row" },
       h("button", { class: "btn gold", style: "flex:1", onclick: () => answer({ type: "pass", exhaustStack: false }) }, items.length > 1 ? "Resolve top" : "Let it resolve"),
@@ -621,6 +621,9 @@ function renderTabs() {
   if (!cur.prompt) return h("div", { class: cls }, where, h("span", { class: "muted" }, "…"));
   const inp = cur.prompt.input;
   if (inp.type !== "chooseAction") {
+    const cs = combatSel();
+    if (cs) return h("div", { class: cls }, where, cs.s.pending ? null : combatButtons(cs));
+    if (inp.type === "chooseBoardTargets") return h("div", { class: cls }, where);
     return h("div", { class: cls }, where, panelHidden ? h("button", { class: "btn gold", onclick: () => { panelHidden = false; render(); } }, "Show choice ▴") : null);
   }
   const myTurn = g.activePlayerId === me();
@@ -650,7 +653,7 @@ function renderPanel() {
   const inp = cur.prompt.input;
   if (inp.type === "chooseAction") return null;
   if (panelFor !== cur.prompt.promptId) { panelFor = cur.prompt.promptId; panelHidden = false; if (inp.type === "chooseAttackers" || inp.type === "chooseBlockers") tray = null; }
-  if (inp.type === "chooseAttackers" || inp.type === "chooseBlockers") return combatBar();
+  if (inp.type === "chooseAttackers" || inp.type === "chooseBlockers" || inp.type === "chooseBoardTargets") return pickBar();
   if (panelHidden) return null;
   return renderDock();
 }
@@ -677,7 +680,7 @@ function combatInfo() {
     const tcol = (t) => CMB[Math.max(0, (inp.attackTargets || []).findIndex((x) => x.id === t)) % CMB.length];
     for (const a of inp.attackers) info.eligible.add(a.attackerId);
     for (const [id, t] of Object.entries(s.on)) { info.color.set(id, tcol(t)); info.color.set(t, tcol(t)); info.chip.set(id, "→ " + targetLabel(inp, t)); info.members.push(id); }
-    if (s.pending) { info.pending = s.pending; const a = inp.attackers.find((x) => x.attackerId === s.pending); for (const t of (a ? a.validTargetIds : [])) info.targetable.add(t); }
+    if (s.pending) info.pending = s.pending;
     return info;
   }
   if (cs && cs.kind === "blk") {
@@ -707,71 +710,135 @@ function combatRow(pid, k, cards, ci, mirrored) {
   return h("div", { class: "frow cmbrow" + (mirrored ? " down" : ""), id: `row-${pid}-${k}` },
     list.length ? list.map((c, i) => {
       const col = ci.color.get(c.id);
-      const cls = [col ? "cmb" : "", ci.pending === c.id ? "sel" : "", (ci.eligible.has(c.id) && !col && !ci.pending) || ci.targetable.has(c.id) ? "can" : ""].join(" ");
+      const cls = [col ? "cmb" : "", ci.pending === c.id ? "sel" : "", pickCls(c).cls || "", ci.eligible.has(c.id) && !col && !ci.pending ? "can" : ""].join(" ");
       const chip = ci.chip.get(c.id);
       return h("div", { class: "cslot" + (i === lastMember ? " last" : "") },
         h("span", { class: "cchip" + (chip ? "" : " none"), style: col ? "--cc:" + col : null }, chip || ""),
         mini(c, () => combatTap(c, pid, k, i, ci), { cls, color: col }));
-    }) : h("span", { class: "empty" }, GROUPS[k].label));
+    }) : null);
 }
 function combatTap(c, pid, k, i, ci) {
-  const cs = ci.cs;
-  if (cs && ci.pending && ci.targetable.has(c.id)) {
-    if (cs.kind === "atk") cs.s.on[ci.pending] = c.id; else cs.s.by[ci.pending] = c.id;
-    cs.s.pending = null; render(); return;
-  }
-  if (cs && ci.eligible.has(c.id) && !ci.pending) return openCombatCard(c);
+  if (pickTap(c)) return;
+  if (ci.cs && ci.eligible.has(c.id)) return openCombatCard(c);
   openGroup(pid, k, i);
 }
-// A smaller card view, so the attackers and targets stay in sight above it.
+// The full card view with the combat choice on top. Choosing slides the view away and
+// leaves the board to pick the target on.
 function openCombatCard(c) {
-  sheetKind = "compact";
+  sheetKind = "sheet";
   sheet = () => {
-    const cs = combatSel(); if (!cs) return h("div", { class: "sheet compact" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
+    const cs = combatSel(); if (!cs) return h("div", { class: "sheet" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
     const { kind, inp, s } = cs;
     const btns = [];
     if (kind === "atk") {
       const a = inp.attackers.find((x) => x.attackerId === c.id);
+      if (a && !(c.id in s.on)) btns.push(h("button", { class: "btn gold", onclick: () => slideAway(() => { if (a.validTargetIds.length === 1) s.on[c.id] = a.validTargetIds[0]; else s.pending = c.id; }) }, "Attack"));
+      if (a && c.id in s.on && a.validTargetIds.length > 1) btns.push(h("button", { class: "btn gold", onclick: () => slideAway(() => { s.pending = c.id; }) }, "Change target"));
       if (c.id in s.on) btns.push(h("button", { class: "btn", disabled: a && a.mustAttack, onclick: () => { delete s.on[c.id]; closeSheet(); } }, a && a.mustAttack ? "Must attack" : "Don't attack"));
-      if (a && (!(c.id in s.on) || a.validTargetIds.length > 1)) btns.push(h("button", { class: "btn gold", onclick: () => {
-        if (a.validTargetIds.length === 1) s.on[c.id] = a.validTargetIds[0]; else s.pending = c.id;
-        closeSheet();
-      } }, c.id in s.on ? "Change target" : "Attack"));
-    } else {
+    } else if (inp.availableBlockerIds.includes(c.id)) {
+      const can = inp.attackers.filter((x) => x.validBlockerIds.includes(c.id));
+      if (can.length) btns.push(h("button", { class: "btn gold", onclick: () => slideAway(() => { if (can.length === 1) s.by[c.id] = can[0].attackerId; else s.pending = c.id; }) }, c.id in s.by ? "Block another" : "Block"));
       if (c.id in s.by) btns.push(h("button", { class: "btn", onclick: () => { delete s.by[c.id]; closeSheet(); } }, "Don't block"));
-      btns.push(h("button", { class: "btn gold", onclick: () => { s.pending = c.id; closeSheet(); } }, c.id in s.by ? "Block another" : "Block"));
     }
-    btns.push(h("button", { class: "btn", onclick: closeSheet }, "Close"));
-    return h("div", { class: "sheet compact" }, h("div", { class: "row" }, btns), bigCard(c, { noArt: true }));
+    return h("div", { class: "sheet" }, btns.length ? h("div", { class: "list" }, btns) : null, h("div", { class: "bigwrap" }, bigCard(c), voteBar(c)),
+      h("button", { class: "btn", onclick: closeSheet }, "Close"));
   };
   render();
 }
-function combatBar() {
-  const ci = combatInfo(); const cs = ci && ci.cs; if (!cs) return null;
+// Slide the open card view down out of the way, then carry on.
+function slideAway(then) {
+  const v = document.querySelector(".veil");
+  const go = () => { sheet = null; sheetOrder = null; sheetKind = "sheet"; then(); render(); };
+  if (!v) return go();
+  v.classList.add("away"); setTimeout(go, 200);
+}
+function combatSend(out, note) { rememberCombat(combatInfo()); answer(out, note); }
+function combatButtons(cs) {
   const { kind, inp, s } = cs;
-  const send = (out, note) => { rememberCombat(combatInfo()); answer(out, note); };
   if (kind === "atk") {
     const n = Object.keys(s.on).length;
-    if (s.pending) {
-      const a = inp.attackers.find((x) => x.attackerId === s.pending);
-      return h("div", { class: "cbar" }, h("div", { class: "ask" }, "Attack whom with ", h("b", null, nameOf(s.pending)), "?"),
-        h("div", { class: "row wrap" }, (a ? a.validTargetIds : []).map((t, i) => h("button", { class: "btn tgt", style: "--cc:" + CMB[Math.max(0, inp.attackTargets.findIndex((x) => x.id === t)) % CMB.length], onclick: () => { s.on[s.pending] = t; s.pending = null; render(); } }, targetLabel(inp, t))),
-          h("button", { class: "btn", onclick: () => { s.pending = null; render(); } }, "Cancel")));
-    }
-    return h("div", { class: "cbar" }, h("div", { class: "ask" }, inp.attackers.length ? "Attack: tap your creatures" : "Nothing can attack"),
-      h("div", { class: "row" },
-        h("button", { class: "btn gold", disabled: n === 0, onclick: () => send({ type: "declareAttackers", assignments: Object.entries(s.on).map(([attackerId, targetId]) => ({ attackerId, targetId })) }, "attacked with " + Object.keys(s.on).map(nameOf).join(", ")) }, n ? `Attack with ${n}` : "Attack"),
-        inp.attackers.length > 1 ? h("button", { class: "btn", onclick: () => { inp.attackers.forEach((a) => { s.on[a.attackerId] = s.on[a.attackerId] || a.validTargetIds[0]; }); render(); } }, "All") : null,
-        h("button", { class: "btn", disabled: inp.attackers.some((a) => a.mustAttack), onclick: () => send({ type: "declareAttackers", assignments: [] }) }, "No attack")));
+    return [
+      h("button", { class: "btn gold", disabled: n === 0, onclick: () => combatSend({ type: "declareAttackers", assignments: Object.entries(s.on).map(([attackerId, targetId]) => ({ attackerId, targetId })) }, "attacked with " + Object.keys(s.on).map(nameOf).join(", ")) }, n ? `Attack ${n}` : "Attack"),
+      inp.attackers.length > 1 && n < inp.attackers.length ? h("button", { class: "btn", onclick: () => { inp.attackers.forEach((a) => { s.on[a.attackerId] = s.on[a.attackerId] || a.validTargetIds[0]; }); render(); } }, "All") : null,
+      h("button", { class: "btn", disabled: inp.attackers.some((a) => a.mustAttack), onclick: () => combatSend({ type: "declareAttackers", assignments: [] }) }, "No attack")];
   }
   const n = Object.keys(s.by).length;
-  if (s.pending) return h("div", { class: "cbar" }, h("div", { class: "ask" }, h("b", null, nameOf(s.pending)), " blocks… tap an attacker"),
-    h("div", { class: "row" }, h("button", { class: "btn", onclick: () => { s.pending = null; render(); } }, "Cancel")));
-  return h("div", { class: "cbar" },
-    inp.error ? h("div", { class: "sub", style: "color:var(--danger)" }, inp.error) : null,
-    h("div", { class: "ask" }, inp.availableBlockerIds.length ? "Block: tap your creatures" : "You have nothing that can block"),
-    h("div", { class: "row" },
-      h("button", { class: "btn gold", onclick: () => send({ type: "declareBlockers", assignments: Object.entries(s.by).map(([blockerId, attackerId]) => ({ blockerId, attackerId })) }, n ? "blocked with " + Object.keys(s.by).map(nameOf).join(", ") : "no blocks") }, n ? `Block with ${n}` : "No blocks")));
+  return [h("button", { class: "btn gold", onclick: () => combatSend({ type: "declareBlockers", assignments: Object.entries(s.by).map(([blockerId, attackerId]) => ({ blockerId, attackerId })) }, n ? "blocked with " + Object.keys(s.by).map(nameOf).join(", ") : "no blocks") }, n ? `Block ${n}` : "No blocks")];
+}
+
+// ---------- one way to pick targets ----------
+// Attack targets, blockers, and the targets of spells and abilities all work the same: the card
+// view slides away, a tab above the hand names the card and says "Pick target", and every valid
+// target on the board glows. Tap one. Targets in a graveyard or exile open that tray by themselves.
+function pickInfo() {
+  if (!cur || !cur.prompt || cur.over) return null;
+  const inp = cur.prompt.input;
+  const cs = combatSel();
+  if (cs && cs.s.pending) {
+    const id = cs.s.pending;
+    if (cs.kind === "atk") {
+      const a = inp.attackers.find((x) => x.attackerId === id);
+      const cands = new Set(a ? a.validTargetIds : []);
+      return { name: nameOf(id), sourceId: id, cands, chosen: new Set(), players: [...cands].filter((t) => /^player-/.test(t)),
+        pick: (t) => { cs.s.on[id] = t; cs.s.pending = null; render(); }, cancel: () => { cs.s.pending = null; render(); }, label: (t) => targetLabel(inp, t) };
+    }
+    const cands = new Set(inp.attackers.filter((a) => a.validBlockerIds.includes(id)).map((a) => a.attackerId));
+    return { name: nameOf(id), sourceId: id, cands, chosen: new Set(), players: [],
+      pick: (t) => { cs.s.by[id] = t; cs.s.pending = null; render(); }, cancel: () => { cs.s.pending = null; render(); } };
+  }
+  if (inp.type === "chooseBoardTargets") {
+    const s = ensureSel(() => ({ ids: [] }));
+    const byId = new Map(inp.candidates.map((t) => [t.id, t]));
+    const desc = (inp.presentation || {}).description || "";
+    const name = desc.split(":")[0] || "Spell";
+    const confirm = () => answer({ type: "boardTargets", chosen: s.ids.map((id) => ({ kind: byId.get(id).kind, id })) }, "targeted " + s.ids.map((id) => byId.get(id).kind === "player" ? (playerById(id) || {}).name : nameOf(id)).join(", "));
+    return { name, cands: new Set(byId.keys()), chosen: new Set(s.ids), multi: inp.maxTargets > 1, min: inp.minTargets, max: inp.maxTargets,
+      players: inp.candidates.filter((t) => t.kind === "player").map((t) => t.id),
+      pick: (id) => {
+        const i = s.ids.indexOf(id);
+        if (i >= 0) s.ids.splice(i, 1); else if (s.ids.length < inp.maxTargets) s.ids.push(id);
+        if (inp.maxTargets === 1 && s.ids.length === 1) return confirm();
+        render();
+      },
+      done: s.ids.length >= inp.minTargets && inp.maxTargets > 1 ? confirm : null,
+      cancel: inp.cancellable ? () => answer({ type: "cancel" }) : null,
+      label: (id) => (playerById(id) || {}).name || nameOf(id) };
+  }
+  return null;
+}
+function pickTap(c) { const p = pickInfo(); if (p && p.cands.has(c.id)) { p.pick(c.id); return true; } return false; }
+function pickChosen(id) { const p = pickInfo(); return !!p && p.chosen.has(id); }
+function pickCls(c) { const p = pickInfo(); return p && p.cands.has(c.id) ? { cls: p.chosen.has(c.id) ? "sel" : "tgt" } : {}; }
+function pickBar() {
+  const p = pickInfo(); if (!p) return null;
+  const n = p.chosen.size;
+  return h("div", { class: "pickbar" },
+    h("button", { class: "pickname", onclick: () => { if (p.sourceId) { const c = allVisible().get(p.sourceId); if (c) openCombatCard(c); } } },
+      h("b", null, p.name), h("span", null, p.multi ? `Pick targets ${n}/${p.max}` : "Pick target")),
+    p.players.length ? h("div", { class: "row wrap" }, p.players.map((id) => h("button", { class: "btn tgt" + (p.chosen.has(id) ? " on" : ""), onclick: () => p.pick(id) }, id === me() ? "You" : p.label(id)))) : null,
+    p.done || p.cancel ? h("div", { class: "row" },
+      p.done ? h("button", { class: "btn gold", onclick: p.done }, "Done") : null,
+      p.cancel ? h("button", { class: "btn", onclick: p.cancel }, "Cancel") : null) : null);
+}
+// Bring the targets into view: the opponent who has them, and the tray they sit in.
+let pickFocusFor = null;
+function focusPick() {
+  const p = pickInfo();
+  if (!p) { pickFocusFor = null; return; }
+  const key = cur.prompt.promptId + ":" + (p.sourceId || "");
+  if (key === pickFocusFor) return;
+  pickFocusFor = key;
+  const g = gv(), opps = g.players.filter((x) => x.id !== me());
+  const where = [];
+  for (const z of g.zones) for (const c of z.cards) if (p.cands.has(c.id)) where.push({ zone: z.zone, owner: z.ownerId, ctrl: c.controllerId || z.ownerId });
+  for (const id of p.cands) if (/^player-/.test(id)) where.push({ zone: "player", owner: id, ctrl: id });
+  const oi = opps.findIndex((o) => where.some((w) => w.ctrl === o.id && w.zone !== "player"));
+  if (oi >= 0) oppIdx = oi;
+  tray = null;
+  if (!where.some((w) => w.zone === "battlefield" || w.zone === "player")) {
+    const z = where.find((w) => ["graveyard", "exile", "command", "library"].includes(w.zone));
+    if (z) tray = { pid: z.owner, kind: "zone", key: z.zone };
+  }
 }
 
 // ---------- zones on the right: exile, graveyard, command zone, library ----------
@@ -1045,6 +1112,7 @@ function render() {
   const tr = document.getElementById("trayrow"); const trScroll = tr ? tr.scrollLeft : 0;
   document.querySelectorAll(".frow").forEach((r) => { rowScroll[r.id] = r.scrollLeft; });
   if (cur && cur.state !== lastState) { lastState = cur.state; watchMill(); }
+  if (cur && !cur.over) focusPick();
   const kids = cur ? renderTable() : [renderSetup(null)];
   if (sheet) kids.push(h("div", { class: "veil" + (sheetKind === "fly" ? " side" : "") + (sheetKind === "compact" ? " light" : ""), onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
   if (toastMsg) kids.push(h("div", { class: "toast", role: "alert", onclick: () => { toastMsg = null; render(); } }, toastMsg));
