@@ -621,8 +621,8 @@ function renderTable() {
   const dev = isGoldfish();
   const stage = h("div", { class: "stage" },
     dev ? devPanel() : o ? half(o.id, true) : null,
-    h("div", { class: "divider" }),
-    half(mine, false),
+    dev && devTab === "lab" ? null : h("div", { class: "divider" }),
+    dev && devTab === "lab" ? null : half(mine, false),
     stack,
     panel);
   // Top to bottom: what you look at, then information, then the phase, then the buttons.
@@ -632,6 +632,7 @@ function renderTable() {
   const take = (el) => { if (!el) return; el.remove(); moved.push(...(el.classList.contains("btn") ? [el] : [...el.children])); };
   if (stack) take(stack.querySelector(".acts"));
   if (panel && panel.classList.contains("pickbar")) take(panel.querySelector(".acts"));
+  if (dev && devTab === "lab") { [...tabs.querySelectorAll(".btn")].forEach((b) => b.remove()); take(stage.querySelector(".devpanel > .acts")); }
   if (panel && panel.classList.contains("dock")) {
     const last = panel.lastElementChild;
     if (last && (last.matches(".row") || last.matches("button.btn")) && !last.matches(".hide") && !last.matches(".sub,.ask")) take(last);
@@ -739,7 +740,6 @@ let DEVTAGS = {};
 let devTab = "odds";
 let labResult = null;
 const isGoldfish = () => modes.length === 2 && modes.filter((m) => m === "human").length === 1 && modes.includes("passive");
-const ROLE = [["land", "Land"], ["ramp", "Ramp"], ["draw", "Card draw"], ["tutor", "Tutor"], ["removal", "Removal"], ["combo", "Combo piece"], ["gc", "Game changer"]];
 function devDeck() { const name = deckOf[cur.seat]; return { name, def: DECKS.find((d) => d.name === name), dt: DEVTAGS[name] || { tags: {}, combos: [] } }; }
 function choose(n, k) { if (k < 0 || k > n) return 0; let r = 1; for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i; return r; }
 // Chance of at least one hit in the next n draws: K hits among U unseen cards.
@@ -755,20 +755,6 @@ function unseenPool() {
   for (const n of def.commanders) counts.set(n, 0); // commanders never sit in the library
   return counts;
 }
-function devOdds() {
-  const pool = unseenPool(); if (!pool) return null;
-  const { dt } = devDeck();
-  const U = [...pool.values()].reduce((a, b) => a + b, 0);
-  const lib = zoneCount("library", me());
-  const rows = ROLE.map(([k, label]) => {
-    let K = 0; for (const [n, c] of pool) if ((dt.tags[n] || []).includes(k)) K += c;
-    return { k, label, K, next: atLeastOne(U, K, 1), three: atLeastOne(U, K, 3) };
-  });
-  const hand = zoneCards("hand", me());
-  const landInHand = hand.some((c) => (c.types || []).includes("Land"));
-  const landRow = rows.find((r) => r.k === "land");
-  return { U, lib, rows, landDrop: landInHand ? 1 : landRow.next, landInHand };
-}
 function comboWatch() {
   const { dt } = devDeck(); const g = gv(), mine = me();
   const where = new Map();
@@ -783,62 +769,187 @@ function comboWatch() {
     return { ...x, have, missing, live, p3 };
   }).filter((x) => x.live || !x.missing.length).sort((a, b) => a.missing.length - b.missing.length).slice(0, 6);
 }
-// 1,000 shuffles of the deck list (no rules engine): opening hand and the first turns on the play.
-function runLab(N = 1000) {
-  const { def, dt } = devDeck(); if (!def) return;
-  const deck = def.cards.slice();
-  const has = (n, k) => (dt.tags[n] || []).includes(k);
-  const cmc = (n) => (CARDS[n] && CARDS[n].cmc) || 0;
-  const s = { open: 0, keep: 0, screw: 0, flood: 0, drop: [0, 0, 0, 0, 0], mana4: 0, ramp2: 0, tutor4: 0, gc4: 0, combo4: 0, castable: [0, 0, 0, 0, 0] };
-  for (let r = 0; r < N; r++) {
-    const d = deck.slice();
-    for (let i = d.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
-    let hand = d.slice(0, 7), next = 7, lands = 0, ramp = 0;
-    const openL = hand.filter((n) => has(n, "land")).length;
-    s.open += openL; if (openL >= 2 && openL <= 5) s.keep++;
-    for (let t = 1; t <= 5; t++) {
-      if (t > 1) hand.push(d[next++]);
-      const li = hand.findIndex((n) => has(n, "land"));
-      if (li >= 0) { hand.splice(li, 1); lands++; s.drop[t - 1]++; }
+// Role names, in the order the two odds tables show them.
+const ROLE = [["land", "Land"], ["ramp", "Ramp"], ["draw", "Card draw"], ["tutor", "Tutor"], ["removal", "Removal"], ["combo", "Combo piece"], ["gc", "Game changer"]];
+const ROLE2 = [["protection", "Protection"], ["storm", "Storm"], ["gyhate", "Graveyard hate"], ["recursion", "Recursion"], ["buff", "Buff"], ["interaction", "Interaction"], ["hug", "Group hug"]];
+// The owned collection, loaded the first time dev mode needs it.
+let COLL = null, collLoading = false;
+function needColl() {
+  if (COLL || collLoading) return;
+  collLoading = true;
+  fetch("./data/collection.json").then((r) => r.json()).then((a) => { COLL = new Map(a.map((x) => [x.n, x])); render(); }).catch(() => { collLoading = false; });
+}
+// Card facts by name, from the deck data or the collection.
+function cardInfo(n) {
+  const d = CARDS[n]; if (d) return { name: n, cmc: d.cmc || 0, land: (d.types || []).includes("Land"), img: d.uris && d.uris.normal, mc: d.manaCost, text: d.text || d.oracleText || "", type: d.typeLine || (d.types || []).join(" ") };
+  const c = COLL && COLL.get(n); if (c) return { name: n, cmc: c.cmc || 0, land: /\bLand\b/.test(c.ty) && !/Creature/.test(c.ty), img: c.img, mc: c.mc, text: c.tx, type: c.ty };
+  return { name: n, cmc: 0, land: false, img: null, mc: "", text: "", type: "" };
+}
+function rolesOf(n) { const dt = devDeck().dt; return dt.tags[n] || (COLL && COLL.get(n) && COLL.get(n).tg) || []; }
+// A card shown by name as a small picture (or its name when there is no picture).
+function nameTile(n, onclick, extra = "") {
+  const ci = cardInfo(n);
+  return h("button", { class: "ntile " + extra, onclick, "aria-label": n }, artOk && ci.img ? h("img", { src: ci.img, alt: "", loading: "lazy" }) : h("span", null, n));
+}
+function strip(title, names, onTap, extra) {
+  return h("div", { class: "strip" }, h("div", { class: "striphead" }, h("b", null, title), h("span", null, names.length), extra || null),
+    h("div", { class: "striprow" }, names.length ? names.map((n, i) => nameTile(n, () => onTap(n, i))) : h("span", { class: "muted" }, "—")));
+}
+function openNameCard(n, buttons = [], note = "") {
+  const ci = cardInfo(n);
+  sheetKind = "sheet";
+  sheet = () => h("div", { class: "sheet" },
+    h("div", { class: "bigwrap" }, h("div", { class: "big" }, h("div", { class: "nm" }, h("span", null, n), h("span", null, mana(ci.mc || ""))), h("div", { class: "ty" }, ci.type), ci.text ? h("div", { class: "tx" }, mana(ci.text)) : null,
+      artOk && ci.img ? h("img", { src: ci.img, alt: "" }) : null)),
+    note ? h("div", { class: "infoline note" }, h("span", null, "Suggested: " + note)) : null,
+    h("div", { class: "sheetfoot" }, h("div", { class: "list" }, buttons.map(([label, fn, gold]) => h("button", { class: "btn" + (gold ? " gold" : ""), onclick: () => { fn(); closeSheet(); } }, label))), h("button", { class: "btn", onclick: closeSheet }, "Close")));
+  render();
+}
+// ---- sideboard and swaps (kept per deck on this phone) ----
+let sideboards = (() => { try { return JSON.parse(localStorage.getItem("magicfish.side") || "{}") || {}; } catch (e) { return {}; } })();
+let swaps = (() => { try { return JSON.parse(localStorage.getItem("magicfish.swaps") || "{}") || {}; } catch (e) { return {}; } })();
+const saveSide = () => { try { localStorage.setItem("magicfish.side", JSON.stringify(sideboards)); localStorage.setItem("magicfish.swaps", JSON.stringify(swaps)); } catch (e) {} };
+function sideOf() {
+  const { name, dt } = devDeck();
+  if (!sideboards[name]) sideboards[name] = { picks: [], hidden: [] };
+  const sb = sideboards[name];
+  const recs = (dt.recs || []).filter((r) => !sb.hidden.includes(r.n)).map((r) => r.n);
+  return [...new Set([...sb.picks, ...recs])];
+}
+const whyOf = (n) => ((devDeck().dt.recs || []).find((r) => r.n === n) || {}).why;
+function swapOf() { const name = devDeck().name; return (swaps[name] = swaps[name] || { out: [], in: [] }); }
+function toggleIn(list, n) { const i = list.indexOf(n); if (i >= 0) list.splice(i, 1); else list.push(n); saveSide(); }
+function sideCardButtons(n) {
+  const sb = sideboards[devDeck().name], sw = swapOf();
+  return [[sw.in.includes(n) ? "Remove from swap in" : "Swap in", () => toggleIn(sw.in, n), !sw.in.includes(n)],
+    [sb.picks.includes(n) || !whyOf(n) ? "Remove from sideboard" : "Dismiss suggestion", () => { const i = sb.picks.indexOf(n); if (i >= 0) sb.picks.splice(i, 1); else sb.hidden.push(n); toggleIn([], n); saveSide(); }]];
+}
+// ---- the 1,000-hand lab, for any deck list (same shuffles for every list it compares) ----
+function labRun(list, N = 1000) {
+  const r = rng(11);
+  const has = (n, k) => (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k));
+  const s = { open: 0, keep: 0, screw: 0, flood: 0, drop: [0, 0, 0, 0], mana4: 0, ramp2: 0, tutor4: 0, gc4: 0, combo4: 0, cast: [0, 0, 0, 0], mph: 0 };
+  for (let i = 0; i < N; i++) {
+    const d = list.slice();
+    for (let j = d.length - 1; j > 0; j--) { const k = Math.floor(r() * (j + 1)); [d[j], d[k]] = [d[k], d[j]]; }
+    const hand = d.slice(0, 7); let next = 7, lands = 0, ramp = 0;
+    const ol = hand.filter((n) => has(n, "land")).length; s.open += ol; if (ol >= 2 && ol <= 5) s.keep++;
+    for (let t = 1; t <= 4; t++) {
+      if (t > 1 && next < d.length) hand.push(d[next++]);
+      const li = hand.findIndex((n) => has(n, "land")); if (li >= 0) { hand.splice(li, 1); lands++; s.drop[t - 1]++; }
       let mana = lands + ramp;
-      // Cast ramp first, then note whether anything else fits the mana.
-      for (let i = hand.length - 1; i >= 0; i--) if (has(hand[i], "ramp") && cmc(hand[i]) <= mana) { mana -= cmc(hand[i]); ramp++; hand.splice(i, 1); }
-      if (hand.some((n) => !has(n, "land") && cmc(n) > 0 && cmc(n) <= mana)) s.castable[t - 1]++;
-      if (t === 2 && ramp > 0) s.ramp2++;
-      if (t === 4) {
-        if (lands < 3) s.screw++;
-        if (lands + ramp >= 4) s.mana4++;
-        const seen = d.slice(0, next);
-        if (seen.some((n) => has(n, "tutor"))) s.tutor4++;
-        if (seen.some((n) => has(n, "gc"))) s.gc4++;
-        if (seen.some((n) => has(n, "combo"))) s.combo4++;
-      }
+      for (let x = hand.length - 1; x >= 0; x--) if (has(hand[x], "ramp") && cardInfo(hand[x]).cmc <= mana) { mana -= cardInfo(hand[x]).cmc; ramp++; hand.splice(x, 1); }
+      if (hand.some((n) => !has(n, "land") && cardInfo(n).cmc > 0 && cardInfo(n).cmc <= mana)) s.cast[t - 1]++;
+      s.mph += lands + ramp;
+      if (t === 2 && ramp) s.ramp2++;
     }
+    if (lands < 3) s.screw++;
+    if (lands + ramp >= 4) s.mana4++;
+    const seen = d.slice(0, next);
+    if (seen.some((n) => has(n, "tutor"))) s.tutor4++;
+    if (seen.some((n) => has(n, "gc"))) s.gc4++;
+    if (seen.some((n) => has(n, "combo"))) s.combo4++;
     if (d.slice(0, 13).filter((n) => has(n, "land")).length >= 8) s.flood++;
   }
-  const f = (x) => pct(x / N);
-  labResult = { deck: def.name, N, rows: [
-    ["Lands in opening hand (avg)", (s.open / N).toFixed(1)], ["Keepable opener (2–5 lands)", f(s.keep)],
-    ["Land drop T1 / T2 / T3 / T4", s.drop.slice(0, 4).map(f).join(" / ")],
-    ["Ramp out by turn 2", f(s.ramp2)], ["4+ mana on turn 4", f(s.mana4)],
-    ["Something castable T1 / T2 / T3 / T4", s.castable.slice(0, 4).map(f).join(" / ")],
-    ["Screw: under 3 lands by T4", f(s.screw)], ["Flood: 8+ lands in first 13 cards", f(s.flood)],
-    ["Tutor seen by T4", f(s.tutor4)], ["Combo piece seen by T4", f(s.combo4)], ["Game changer seen by T4", f(s.gc4)]] };
+  const P = (x) => x / N;
+  return { "MPH (turns 1–4)": s.mph / N / 4, "Lands in opener": s.open / N, "Keepable opener": P(s.keep), "Land drop T2": P(s.drop[1]), "Land drop T3": P(s.drop[2]), "Land drop T4": P(s.drop[3]),
+    "Ramp by T2": P(s.ramp2), "4+ mana on T4": P(s.mana4), "Castable T2": P(s.cast[1]), "Castable T3": P(s.cast[2]), "Screw by T4": P(s.screw), "Flood (8+ of 13)": P(s.flood),
+    "Tutor by T4": P(s.tutor4), "Combo piece by T4": P(s.combo4), "Game changer by T4": P(s.gc4) };
 }
-function labReport() {
-  if (!labResult) return "";
-  return `Magic fish lab — ${labResult.deck} — ${labResult.N} shuffles, on the play\n` + labResult.rows.map(([a, b]) => `${a}: ${b}`).join("\n");
+function deckStats(list) {
+  const non = list.filter((n) => !cardInfo(n).land);
+  const out = { Cards: list.length, Lands: list.length - non.length, "Avg cost (spells)": non.reduce((a, n) => a + cardInfo(n).cmc, 0) / Math.max(1, non.length) };
+  for (const [k, label] of [...ROLE.slice(1, 5), ...ROLE2]) out[label] = list.filter((n) => rolesOf(n).includes(k)).length;
+  const combos = devDeck().dt.combos; const set = new Set(list.concat(devDeck().def.commanders));
+  out["Known combos intact"] = combos.filter((x) => x.pieces.every((p) => set.has(p))).length;
+  return out;
+}
+const PCT = new Set(["Keepable opener", "Land drop T2", "Land drop T3", "Land drop T4", "Ramp by T2", "4+ mana on T4", "Castable T2", "Castable T3", "Screw by T4", "Flood (8+ of 13)", "Tutor by T4", "Combo piece by T4", "Game changer by T4"]);
+const LOWER_IS_BETTER = new Set(["Screw by T4", "Flood (8+ of 13)", "Avg cost (spells)"]);
+function swappedList() {
+  const { def } = devDeck(); const sw = swapOf();
+  const list = def.cards.slice();
+  for (const n of sw.out) { const i = list.indexOf(n); if (i >= 0) list.splice(i, 1); }
+  return list.concat(sw.in);
+}
+let compare = null;
+function runCompare() {
+  const { def, name } = devDeck(); if (!def) return;
+  const a = def.cards, b = swappedList();
+  compare = { deck: name, at: Date.now(), out: swapOf().out.slice(), in: swapOf().in.slice(), A: { ...deckStats(a), ...labRun(a) }, B: { ...deckStats(b), ...labRun(b) }, curveA: curveOf2(a), curveB: curveOf2(b) };
+}
+function curveOf2(list) { const b = Array(8).fill(0); for (const n of list) { const c = cardInfo(n); if (!c.land) b[Math.min(7, Math.round(c.cmc))]++; } return b; }
+const fmt = (k, v) => (PCT.has(k) ? pct(v) : typeof v === "number" && !Number.isInteger(v) ? v.toFixed(2) : String(v));
+function compareReport() {
+  if (!compare) return "";
+  const rows = Object.keys(compare.A).map((k) => `${k}: ${fmt(k, compare.A[k])} → ${fmt(k, compare.B[k])}`);
+  return `Magic fish swap lab — ${compare.deck}\nOut: ${compare.out.join(", ") || "none"}\nIn: ${compare.in.join(", ") || "none"}\n1,000 shuffles each, same shuffles, on the play\n` + rows.join("\n");
+}
+// ---- pickers ----
+function pickOut() {
+  const { def } = devDeck(); const sw = swapOf();
+  const names = [...new Set(def.cards)].sort((x, y) => cardInfo(x).cmc - cardInfo(y).cmc || x.localeCompare(y));
+  sheetKind = "sheet";
+  sheet = () => h("div", { class: "sheet" }, h("div", { class: "artgrid" }, names.map((n) => nameTile(n, () => { toggleIn(sw.out, n); render(); }, sw.out.includes(n) ? "sel" : ""))),
+    h("div", { class: "infoline" }, h("span", null, `Out (${sw.out.length})`), h("span", null, def.name)), h("div", { class: "sheetfoot" }, h("button", { class: "btn gold", onclick: closeSheet }, "Done")));
+  render();
+}
+let collQuery = "";
+function pickIn() {
+  needColl();
+  const sw = swapOf();
+  sheetKind = "sheet";
+  sheet = () => {
+    const { name, def } = devDeck(); const ci = new Set((devDeck().dt.ci || "").split(""));
+    const side = sideOf();
+    const q = collQuery.trim().toLowerCase();
+    const found = q.length >= 2 && COLL ? [...COLL.values()].filter((c) => c.n.toLowerCase().includes(q) || c.tx.toLowerCase().includes(q) || c.ty.toLowerCase().includes(q)).filter((c) => [...c.ci].every((x) => ci.has(x)) && !def.cards.includes(c.n)).slice(0, 30).map((c) => c.n) : [];
+    const input = h("input", { class: "search", type: "search", placeholder: "Search your collection", value: collQuery, oninput: (e) => { collQuery = e.target.value; clearTimeout(pickIn.t); pickIn.t = setTimeout(() => { render(); const el = document.querySelector(".sheet .search"); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 250); } });
+    return h("div", { class: "sheet" },
+      h("div", { class: "striphead" }, h("b", null, "Sideboard"), h("span", null, side.length)),
+      h("div", { class: "artgrid" }, side.map((n) => nameTile(n, () => { toggleIn(sw.in, n); render(); }, sw.in.includes(n) ? "sel" : ""))),
+      h("div", { class: "striphead" }, h("b", null, "Your collection"), h("span", null, COLL ? (q.length >= 2 ? found.length : "") : "loading…")),
+      input,
+      h("div", { class: "artgrid" }, found.map((n) => nameTile(n, () => { const sb = sideboards[name]; if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, sw.in.includes(n) ? "sel" : ""))),
+      h("div", { class: "infoline" }, h("span", null, `In (${sw.in.length})`), h("span", null, `Out (${sw.out.length})`)),
+      h("div", { class: "sheetfoot" }, h("button", { class: "btn gold", onclick: closeSheet }, "Done")));
+  };
+  render();
+}
+function oddsTable(o, roles) {
+  return h("table", { class: "odds" }, h("tr", null, h("th", null, ""), h("th", null, "Left"), h("th", null, "Next"), h("th", null, "Next 3")),
+    roles.map(([k, label]) => { const r = o.byKey[k]; return h("tr", { class: r.K ? "" : "none" }, h("td", null, label), h("td", null, r.K), h("td", null, pct(r.next)), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three)))); }));
+}
+function devOdds() {
+  const pool = unseenPool(); if (!pool) return null;
+  const U = [...pool.values()].reduce((a, b) => a + b, 0);
+  const byKey = {};
+  for (const [k] of [...ROLE, ...ROLE2]) {
+    let K = 0; for (const [n, c] of pool) if (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k)) K += c;
+    byKey[k] = { K, next: atLeastOne(U, K, 1), three: atLeastOne(U, K, 3) };
+  }
+  const landInHand = zoneCards("hand", me()).some((c) => (c.types || []).includes("Land"));
+  return { U, lib: zoneCount("library", me()), byKey, landDrop: landInHand ? 1 : byKey.land.next, landInHand, pool };
 }
 function devPanel() {
+  needColl();
   const tab = (k, label) => h("button", { class: "devtab" + (devTab === k ? " on" : ""), onclick: () => { devTab = k; render(); } }, label);
   let body;
   if (devTab === "odds") {
     const o = devOdds();
-    body = !o ? h("div", { class: "muted" }, "No deck data") : [
-      h("div", { class: "devline" }, h("span", null, "Land drop next turn"), h("b", { class: o.landDrop >= 0.8 ? "hi" : o.landDrop < 0.5 ? "lo" : "" }, o.landInHand ? "In hand" : pct(o.landDrop))),
-      h("table", { class: "odds" }, h("tr", null, h("th", null, ""), h("th", null, "Left"), h("th", null, "Next"), h("th", null, "Next 3")),
-        o.rows.map((r) => h("tr", { class: r.K ? "" : "none" }, h("td", null, r.label), h("td", null, r.K), h("td", null, pct(r.next)), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three)))))),
-      h("div", { class: "devsub" }, `${o.lib} cards in library`)];
+    if (!o) body = h("div", { class: "muted" }, "No deck data");
+    else {
+      const lib = []; for (const [n, c] of o.pool) for (let i = 0; i < c; i++) lib.push(n);
+      lib.sort((x, y) => cardInfo(x).cmc - cardInfo(y).cmc || x.localeCompare(y));
+      const grave = zoneCards("graveyard", me()).filter((c) => c.identity).map((c) => c.identity.name).reverse();
+      const side = sideOf();
+      body = [
+        h("div", { class: "devline" }, h("span", null, "Land drop next turn"), h("b", { class: o.landDrop >= 0.8 ? "hi" : o.landDrop < 0.5 ? "lo" : "" }, o.landInHand ? "In hand" : pct(o.landDrop))),
+        h("div", { class: "oddsgrid" }, oddsTable(o, ROLE), oddsTable(o, ROLE2)),
+        strip("Library", lib, (n) => openNameCard(n)),
+        strip("Graveyard", grave, (n) => openNameCard(n)),
+        strip("Sideboard", side, (n) => openNameCard(n, sideCardButtons(n), whyOf(n)), h("button", { class: "tagadd", "aria-label": "Add to sideboard", onclick: pickIn }, "+"))];
+    }
   } else if (devTab === "combos") {
     const cw = comboWatch();
     body = cw.length ? cw.map((x) => h("div", { class: "combo" + (x.missing.length ? "" : " ready") },
@@ -846,23 +957,36 @@ function devPanel() {
       h("div", { class: "devsub" }, x.makes, x.missing.length === 0 ? " · assembled" : x.p3 != null ? ` · last piece in next 3: ${pct(x.p3)}` : ` · missing ${x.missing.length}`)))
       : h("div", { class: "muted" }, "No known combos in this deck");
   } else if (devTab === "game") {
-    const g = gv(), mine = me();
+    const mine = me();
     const bf = battlefieldOf(mine);
-    const lands = bf.filter((c) => (c.types || []).includes("Land")).length;
-    const seen = 7 + Math.max(0, turnsOf(mine) - 1);
-    const voted = Object.entries(votedNow).map(([k, v]) => [nameOf(k.split(":")[0]), v.dir]);
-    body = [
-      ["Your turn", turnsOf(mine) || 1], ["Lands in play", lands], ["Permanents", bf.length], ["Cards seen (about)", seen],
-      ["Graveyard", zoneCount("graveyard", mine)], ["Life", (playerById(mine) || {}).life]].map(([a, b]) => h("div", { class: "devline" }, h("span", null, a), h("b", null, b)))
+    const voted = Object.entries(votedNow).map(([k, v]) => [nameOf(k.split(":")[0]) + (k.split(":")[2] ? " · " + k.split(":").slice(2).join(":") : ""), v.dir]);
+    body = [["Your turn", turnsOf(mine) || 1], ["Lands in play", bf.filter((c) => (c.types || []).includes("Land")).length], ["Permanents", bf.length], ["Graveyard", zoneCount("graveyard", mine)], ["Life", (playerById(mine) || {}).life]]
+      .map(([a, b]) => h("div", { class: "devline" }, h("span", null, a), h("b", null, b)))
       .concat(h("div", { class: "devsub" }, "Votes this game"), voted.length ? voted.map(([n, d]) => h("div", { class: "devline" }, h("span", null, n), h("b", null, d === "up" ? "▲" : "▼"))) : h("div", { class: "muted" }, "None yet"));
   } else {
+    const sw = swapOf(), diff = sw.in.length - sw.out.length;
+    const stale = compare && (compare.deck !== devDeck().name || compare.out.join("|") !== sw.out.join("|") || compare.in.join("|") !== sw.in.join("|"));
+    const chips = (list, rm) => list.map((n) => h("button", { class: "chip", onclick: () => { toggleIn(list, n); render(); } }, n, " ✕"));
+    const table = compare && compare.deck === devDeck().name ? h("table", { class: "cmp" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "Swapped"), h("th", null, "Δ")),
+      Object.keys(compare.A).map((k) => {
+        const a = compare.A[k], b = compare.B[k], d = b - a;
+        const good = Math.abs(d) < 1e-9 ? "" : (d > 0) !== LOWER_IS_BETTER.has(k) ? "up" : "down";
+        const dTxt = Math.abs(d) < 1e-9 ? "—" : PCT.has(k) ? (d > 0 ? "+" : "") + Math.round(d * 100) + " pts" : (d > 0 ? "+" : "") + (Number.isInteger(d) ? d : d.toFixed(2));
+        return h("tr", null, h("td", null, k), h("td", null, fmt(k, a)), h("td", null, fmt(k, b)), h("td", { class: good }, dTxt));
+      })) : null;
+    const curve = compare && compare.deck === devDeck().name ? (() => { const m = Math.max(1, ...compare.curveA, ...compare.curveB); return h("div", { class: "curve2" }, compare.curveA.map((x, i) => h("div", { class: "cb2" }, h("div", { class: "bars" }, h("i", { class: "a", style: `height:${Math.round((x / m) * 60)}px` }), h("i", { class: "b", style: `height:${Math.round((compare.curveB[i] / m) * 60)}px` })), h("span", null, i === 7 ? "7+" : i)))); })() : null;
     body = [
-      labResult && labResult.deck === devDeck().name ? labResult.rows.map(([a, b]) => h("div", { class: "devline" }, h("span", null, a), h("b", null, b))) : h("div", { class: "muted" }, "Shuffle this deck 1,000 times and score the openings"),
-      h("div", { class: "row" },
-        h("button", { class: "btn gold", onclick: () => { runLab(); render(); } }, labResult ? "Run again" : "Run 1,000 hands"),
-        labResult ? h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(labReport()); toastMsg = "Report copied"; } catch (e) { toastMsg = "Could not copy"; } render(); } }, "Copy report") : null)];
+      h("div", { class: "swaprow" }, h("div", { class: "swapcol" }, h("div", { class: "striphead" }, h("b", null, "Out"), h("span", null, sw.out.length), h("button", { class: "tagadd", "aria-label": "Choose cards to take out", onclick: pickOut }, "+")), h("div", { class: "chips" }, chips(sw.out))),
+        h("div", { class: "swapcol" }, h("div", { class: "striphead" }, h("b", null, "In"), h("span", null, sw.in.length), h("button", { class: "tagadd", "aria-label": "Choose cards to bring in", onclick: pickIn }, "+")), h("div", { class: "chips" }, chips(sw.in)))),
+      diff ? h("div", { class: "devsub" + (Math.abs(diff) > 3 ? " warnline" : "") }, `Deck would be ${99 + diff} cards` + (Math.abs(diff) > 3 ? " — keep within 3 of 99 to compare" : " — results are approximate")) : null,
+      curve, table,
+      stale ? h("div", { class: "devsub" }, "Swaps changed since this run") : null];
   }
-  return h("div", { class: "devpanel" }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("game", "Game"), tab("lab", "Lab")), h("div", { class: "devbody" }, body));
+  const labActs = devTab === "lab" ? h("div", { class: "row acts" },
+    h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3, onclick: () => { runCompare(); render(); } }, compare ? "Run again" : "Compare"),
+    compare ? h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(compareReport()); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report") : null,
+    swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; saveSide(); compare = null; render(); } }, "Clear") : null) : null;
+  return h("div", { class: "devpanel" + (devTab === "lab" ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("game", "Game"), tab("lab", "Swap lab")), h("div", { class: "devbody" }, body), labActs);
 }
 
 // ---------- slot performance (dev mode card view) ----------
@@ -874,7 +998,7 @@ const bt = (c) => boothMap[c.id] || "Overall";
 const tagOpen = new Set();
 let userTags = (() => { try { return JSON.parse(localStorage.getItem("magicfish.tags") || "{}") || {}; } catch (e) { return {}; } })();
 const saveTags = () => { try { localStorage.setItem("magicfish.tags", JSON.stringify(userTags)); } catch (e) {} };
-const ROLE_TAG = { ramp: "Ramp", draw: "Card draw", tutor: "Tutor", removal: "Removal", gc: "Game changer" };
+const ROLE_TAG = { ramp: "Ramp", draw: "Card draw", tutor: "Tutor", removal: "Removal", protection: "Protection", storm: "Storm", gyhate: "Graveyard hate", recursion: "Recursion", buff: "Buff", interaction: "Interaction", hug: "Group hug", gc: "Game changer" };
 function slotGroups(c) {
   const { name: deck, dt } = devDeck();
   const n = c.identity.name, roles = dt.tags[n] || [];

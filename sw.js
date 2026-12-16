@@ -1,7 +1,7 @@
 // Offline support. App files: use the network when online (so updates arrive), fall back to the
 // saved copy offline. The rules engine and card data: saved copy first (they are large).
 // Card art and fonts: saved the first time they are shown, then reused.
-const VERSION = "mf-2";
+const VERSION = "mf-3";
 const CORE = ["./", "./index.html", "./app.js", "./worker.js", "./manifest.webmanifest",
   "./engine/ironsmith.js", "./engine/engine.js", "./engine/compiler.js", "./engine/verifier.js",
   "./engine/engine_bg.wasm.gz", "./data/decks.json", "./data/cards.json", "./data/devtags.json", "./icons/icon-192.png", "./icons/icon-180.png"];
