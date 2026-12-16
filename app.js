@@ -362,8 +362,30 @@ function bigCard(c) {
     img);
 }
 function cardActions(c) {
-  const acts = actionsFor(c.id);
-  return acts.length ? h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => answer({ type: "act", actionId: a.id }, actionLabel(a)) }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null))) : null;
+  const acts = actionsFor(c.id).filter((a) => !cantPay.has(a.cardId + ":" + gv().turn + ":" + gv().step));
+  if (acts.length) return h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => { closeSheet(); answer({ type: "act", actionId: a.id }, actionLabel(a)); } }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null)));
+  // Nothing offered: show the button anyway, greyed, with the reason, so it is clear why.
+  const inHand = zoneCards("hand", me()).some((x) => x.id === c.id);
+  if (!inHand) return null;
+  return h("div", { class: "list" }, h("button", { class: "btn", disabled: true }, (isLand(c) ? "Play" : "Cast") + " — " + whyNot(c)));
+}
+// Why a card in hand cannot be played right now, in a few words.
+function whyNot(c) {
+  const g = gv(), p = cur.prompt, my = me();
+  const fast = isLand(c) ? false : (c.types || []).includes("Instant") || (c.keywords || []).some((k) => /flash/i.test(k)) || /\bFlash\b/.test(c.oracleText || c.text || "");
+  if (!p || p.decidingPlayerId !== my) return "waiting on another player";
+  if (p.input.type !== "chooseAction") return "finish the current choice first";
+  if (cantPay.has(c.id + ":" + g.turn + ":" + g.step)) return "not enough mana";
+  if (!fast && g.activePlayerId !== my) return "not your turn";
+  if (!fast && !/^main/.test(g.step)) return "main phase only";
+  if (!fast && g.stack.length) return "wait for the stack to resolve";
+  if (isLand(c)) {
+    const pl = playerById(my) || {};
+    return (pl.landsPlayedThisTurn || 0) >= (pl.maxLandPlaysPerTurn || 1) ? "land already played this turn" : "can't play now";
+  }
+  const need = costOf(c) + (c.commanderTax || 0), have = availableMana();
+  if (need > have) return `needs ${need} mana, you have ${have}`;
+  return "colors or targets not available";
 }
 function openCard(c) {
   sheetKind = "sheet";
