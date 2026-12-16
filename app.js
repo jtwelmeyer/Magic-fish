@@ -778,6 +778,7 @@ function comboWatch() {
 // Role names, in the order the two odds tables show them.
 const ROLE = [["land", "Land"], ["ramp", "Ramp"], ["draw", "Card draw"], ["tutor", "Tutor"], ["removal", "Removal"], ["combo", "Combo piece"], ["gc", "Game changer"]];
 const ROLE2 = [["protection", "Protection"], ["storm", "Storm"], ["gyhate", "Graveyard hate"], ["recursion", "Recursion"], ["buff", "Buff"], ["interaction", "Interaction"], ["hug", "Group hug"]];
+const ROLE3 = [["mill", "Mill"], ["lifegain", "Life gain"], ["etb", "ETB"], ["ltb", "LTB"], ["trigger", "Triggered"]];
 // The owned collection, loaded the first time dev mode needs it.
 let COLL = null, collLoading = false;
 function needColl() {
@@ -831,48 +832,71 @@ function sideCardButtons(n) {
     [sb.picks.includes(n) || !whyOf(n) ? "Remove from sideboard" : "Dismiss suggestion", () => { const i = sb.picks.indexOf(n); if (i >= 0) sb.picks.splice(i, 1); else sb.hidden.push(n); toggleIn([], n); saveSide(); }]];
 }
 // ---- the 1,000-hand lab, for any deck list (same shuffles for every list it compares) ----
+// The simulator: 1,000 shuffles of a deck list, played on the play for ten turns without the
+// rules engine. Each turn: draw, play a land, cast ramp, then cast the biggest spells that fit.
+// Instants and sorceries go to the graveyard; "mill N" text mills on cast. Estimates, not games.
 function labRun(list, N = 1000) {
   const r = rng(11);
   const has = (n, k) => (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k));
-  const s = { open: 0, keep: 0, screw: 0, flood: 0, drop: [0, 0, 0, 0], mana4: 0, ramp2: 0, tutor4: 0, gc4: 0, combo4: 0, cast: [0, 0, 0, 0], mph: 0 };
+  const { def } = devDeck();
+  const cmdCost = def && def.commanders.length ? Math.min(...def.commanders.map((n) => cardInfo(n).cmc || 0)) : 0;
+  const isGy = (n) => /Instant|Sorcery/.test(cardInfo(n).type || "");
+  const millOf = (n) => { const m = /\bmills? (one|two|three|four|five|six|seven|eight|nine|ten|\d+)/i.exec(cardInfo(n).text || ""); if (!m) return 0; const w = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }; return w[m[1].toLowerCase()] || Number(m[1]) || 0; };
+  const s = { open: 0, keep: 0, mull: 0, screw: 0, flood: 0, drop: [0, 0, 0, 0], cast: [0, 0, 0, 0], mana4: 0, ramp2: 0, tutor4: 0, gc4: 0, combo4: 0, mph: 0, cmdTurn: 0, cmdMiss: 0, gy4: 0 };
+  const shuffle = (d) => { for (let j = d.length - 1; j > 0; j--) { const k = Math.floor(r() * (j + 1)); [d[j], d[k]] = [d[k], d[j]]; } return d; };
   for (let i = 0; i < N; i++) {
-    const d = list.slice();
-    for (let j = d.length - 1; j > 0; j--) { const k = Math.floor(r() * (j + 1)); [d[j], d[k]] = [d[k], d[j]]; }
-    const hand = d.slice(0, 7); let next = 7, lands = 0, ramp = 0;
+    // Mulligans until the opener has 3+ lands (London style: always 7 cards; capped at 4 tries).
+    let d = shuffle(list.slice()), m = 0;
+    while (d.slice(0, 7).filter((n) => has(n, "land")).length < 3 && m < 4) { d = shuffle(list.slice()); m++; }
+    s.mull += m;
+    d = shuffle(list.slice()); // the rest of the run uses a plain first seven, so mulligans don't skew it
+    const hand = d.slice(0, 7); let next = 7, lands = 0, ramp = 0, gy = 0, cmdT = 0;
     const ol = hand.filter((n) => has(n, "land")).length; s.open += ol; if (ol >= 2 && ol <= 5) s.keep++;
-    for (let t = 1; t <= 4; t++) {
+    for (let t = 1; t <= 10; t++) {
       if (t > 1 && next < d.length) hand.push(d[next++]);
-      const li = hand.findIndex((n) => has(n, "land")); if (li >= 0) { hand.splice(li, 1); lands++; s.drop[t - 1]++; }
+      const li = hand.findIndex((n) => has(n, "land")); if (li >= 0) { hand.splice(li, 1); lands++; if (t >= 2 && t <= 4) s.drop[t - 1]++; }
       let mana = lands + ramp;
-      for (let x = hand.length - 1; x >= 0; x--) if (has(hand[x], "ramp") && cardInfo(hand[x]).cmc <= mana) { mana -= cardInfo(hand[x]).cmc; ramp++; hand.splice(x, 1); }
-      if (hand.some((n) => !has(n, "land") && cardInfo(n).cmc > 0 && cardInfo(n).cmc <= mana)) s.cast[t - 1]++;
-      s.mph += lands + ramp;
+      for (let x = hand.length - 1; x >= 0; x--) if (has(hand[x], "ramp") && cardInfo(hand[x]).cmc <= mana) { mana -= cardInfo(hand[x]).cmc; ramp++; const n = hand.splice(x, 1)[0]; gy += isGy(n) ? 1 : 0; gy += millOf(n); }
+      if (t <= 4 && hand.some((n) => !has(n, "land") && cardInfo(n).cmc > 0 && cardInfo(n).cmc <= mana)) s.cast[t - 1]++;
+      if (!cmdT && cmdCost && lands + ramp >= cmdCost) cmdT = t;
+      // spend the rest on the biggest spells that fit
+      hand.sort((a, b) => cardInfo(b).cmc - cardInfo(a).cmc);
+      for (let x = 0; x < hand.length; x++) { const n = hand[x]; const c = cardInfo(n).cmc; if (!has(n, "land") && c > 0 && c <= mana) { mana -= c; hand.splice(x--, 1); if (isGy(n)) gy++; gy += millOf(n); } }
+      if (t <= 4) s.mph += lands + ramp;
       if (t === 2 && ramp) s.ramp2++;
+      if (t === 4) {
+        if (lands < 3) s.screw++;
+        if (lands + ramp >= 4) s.mana4++;
+        const seen = d.slice(0, next);
+        if (seen.some((n) => has(n, "tutor"))) s.tutor4++;
+        if (seen.some((n) => has(n, "gc"))) s.gc4++;
+        if (seen.some((n) => has(n, "combo"))) s.combo4++;
+        s.gy4 += gy;
+      }
     }
-    if (lands < 3) s.screw++;
-    if (lands + ramp >= 4) s.mana4++;
-    const seen = d.slice(0, next);
-    if (seen.some((n) => has(n, "tutor"))) s.tutor4++;
-    if (seen.some((n) => has(n, "gc"))) s.gc4++;
-    if (seen.some((n) => has(n, "combo"))) s.combo4++;
+    if (cmdT) s.cmdTurn += cmdT; else s.cmdMiss++;
     if (d.slice(0, 13).filter((n) => has(n, "land")).length >= 8) s.flood++;
   }
   const P = (x) => x / N;
-  return { "MPH (turns 1–4)": s.mph / N / 4, "Lands in opener": s.open / N, "Keepable opener": P(s.keep), "Land drop T2": P(s.drop[1]), "Land drop T3": P(s.drop[2]), "Land drop T4": P(s.drop[3]),
-    "Ramp by T2": P(s.ramp2), "4+ mana on T4": P(s.mana4), "Castable T2": P(s.cast[1]), "Castable T3": P(s.cast[2]), "Screw by T4": P(s.screw), "Flood (8+ of 13)": P(s.flood),
-    "Tutor by T4": P(s.tutor4), "Combo piece by T4": P(s.combo4), "Game changer by T4": P(s.gc4) };
+  return { "MPH (turns 1–4)": s.mph / N / 4, "Lands in opener": s.open / N, "Keepable opener": P(s.keep), "Mulligans to a 3-land opener": s.mull / N,
+    "Commander castable (avg turn)": cmdCost ? s.cmdTurn / Math.max(1, N - s.cmdMiss) : 0,
+    "Land drop T2": P(s.drop[1]), "Land drop T3": P(s.drop[2]), "Land drop T4": P(s.drop[3]),
+    "Castable T2": P(s.cast[1]), "Castable T3": P(s.cast[2]), "Castable T4": P(s.cast[3]),
+    "Ramp by T2": P(s.ramp2), "4+ mana on T4": P(s.mana4), "Screw by T4": P(s.screw), "Flood (8+ of 13)": P(s.flood),
+    "Tutor by T4": P(s.tutor4), "Combo piece by T4": P(s.combo4), "Game changer by T4": P(s.gc4), "Graveyard by T4": s.gy4 / N };
 }
 function deckStats(list) {
   const non = list.filter((n) => !cardInfo(n).land);
   const out = { Cards: list.length, Lands: list.length - non.length, "Avg cost (spells)": non.reduce((a, n) => a + cardInfo(n).cmc, 0) / Math.max(1, non.length) };
-  for (const [k, label] of [...ROLE.slice(1, 5), ...ROLE2]) out[label] = list.filter((n) => rolesOf(n).includes(k)).length;
+  for (const [t, p] of [["Creature", "Creatures"], ["Artifact", "Artifacts"], ["Enchantment", "Enchantments"], ["Instant", "Instants"], ["Sorcery", "Sorceries"]]) out[p] = list.filter((n) => (cardInfo(n).type || "").includes(t)).length;
+  for (const [k, label] of [...ROLE.slice(1, 5), ...ROLE2, ...ROLE3]) out[label] = list.filter((n) => rolesOf(n).includes(k)).length;
   const combos = devDeck().dt.combos; const set = new Set(list.concat(devDeck().def.commanders));
   out["Known combos intact"] = combos.filter((x) => x.pieces.every((p) => set.has(p))).length;
   const br = bracketOf(list);
   out["Bracket (estimate)"] = br.b; out["Game changers"] = br.gc.length; out["Two-card combos"] = br.two.length;
   return out;
 }
-const PCT = new Set(["Keepable opener", "Land drop T2", "Land drop T3", "Land drop T4", "Ramp by T2", "4+ mana on T4", "Castable T2", "Castable T3", "Screw by T4", "Flood (8+ of 13)", "Tutor by T4", "Combo piece by T4", "Game changer by T4"]);
+const PCT = new Set(["Castable T4", "Keepable opener", "Land drop T2", "Land drop T3", "Land drop T4", "Ramp by T2", "4+ mana on T4", "Castable T2", "Castable T3", "Screw by T4", "Flood (8+ of 13)", "Tutor by T4", "Combo piece by T4", "Game changer by T4"]);
 const NEUTRAL = new Set(["Cards", "Lands", "Bracket (estimate)", "Game changers", "Two-card combos"]);
 const LOWER_IS_BETTER = new Set(["Screw by T4", "Flood (8+ of 13)", "Avg cost (spells)"]);
 function swappedList() {
@@ -946,7 +970,7 @@ function devOdds() {
   const pool = unseenPool(); if (!pool) return null;
   const U = [...pool.values()].reduce((a, b) => a + b, 0);
   const byKey = {};
-  for (const [k] of [...ROLE, ...ROLE2]) {
+  for (const [k] of [...ROLE, ...ROLE2, ...ROLE3]) {
     let K = 0; for (const [n, c] of pool) if (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k)) K += c;
     byKey[k] = { K, next: atLeastOne(U, K, 1), three: atLeastOne(U, K, 3) };
   }
@@ -1168,7 +1192,7 @@ function labRoles() {
       const cls = !d || !want ? "" : Math.sign(d) === want ? "up" : "down";
       return h("tr", { class: (A || d ? "" : "none") + (want && !d ? " want" : "") }, h("td", null, label), h("td", null, A), h("td", { class: cls }, d ? (d > 0 ? "+" : "") + d : "0"), h("td", { class: cls }, A + d), h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼")));
     }));
-  return h("div", { class: "oddsgrid" }, table(ROLE), table(ROLE2));
+  return h("div", { class: "oddsgrid" }, table([...ROLE, ...ROLE3.slice(0, 2)]), table([...ROLE2, ...ROLE3.slice(2)]));
 }
 let labQuery = "";
 function labLists() {
@@ -1217,7 +1241,7 @@ function openCompare() {
     const m = Math.max(1, ...compare.curveA, ...compare.curveB);
     const curve = h("div", { class: "curve2" }, compare.curveA.map((x, i) => h("div", { class: "cb2" }, h("div", { class: "bars" }, h("i", { class: "a", style: `height:${Math.round((x / m) * 60)}px` }), h("i", { class: "b", style: `height:${Math.round((compare.curveB[i] / m) * 60)}px` })), h("span", null, i === 7 ? "7+" : i))));
     const table = h("table", { class: "cmp" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "Swapped"), h("th", null, "Δ")),
-      Object.keys(compare.A).filter((k) => ![...ROLE, ...ROLE2].some((r) => r[1] === k)).map((k) => {
+      Object.keys(compare.A).filter((k) => ![...ROLE, ...ROLE2, ...ROLE3].some((r) => r[1] === k)).map((k) => {
         const a = compare.A[k], b = compare.B[k], d = b - a;
         const good = Math.abs(d) < 1e-9 || NEUTRAL.has(k) ? "" : (d > 0) !== LOWER_IS_BETTER.has(k) ? "up" : "down";
         const dTxt = Math.abs(d) < 1e-9 ? "—" : PCT.has(k) ? (d > 0 ? "+" : "") + Math.round(d * 100) + " pts" : (d > 0 ? "+" : "") + (Number.isInteger(d) ? d : d.toFixed(2));
@@ -1231,7 +1255,7 @@ function openCompare() {
 function benchView() {
   const { def } = devDeck(); const sw = swapOf();
   const tags = [...devFilter.tags];
-  const label = tags.map((k) => ([...ROLE, ...ROLE2].find((r) => r[0] === k) || [k, k])[1]).join(", ");
+  const label = tags.map((k) => ([...ROLE, ...ROLE2, ...ROLE3].find((r) => r[0] === k) || [k, k])[1]).join(", ");
   const current = [...new Set(def.cards)].filter((n) => passFilter(n)).sort((x, y) => cardInfo(x).cmc - cardInfo(y).cmc || x.localeCompare(y));
   const q = benchQuery != null ? benchQuery : autoQuery();
   const cands = candidates(q);
@@ -1249,6 +1273,14 @@ function benchView() {
 let simResult = null;
 let simOthers = null; // null = default: the swapped version when you have swaps
 const SWAPPED = "__swapped";
+const SIM_GROUPS = [
+  ["Deck", [["Cards", "Lands"], ["Avg cost (spells)", "Commander castable (avg turn)"], ["Creatures", "Artifacts"], ["Enchantments", "Instants"], ["Sorceries", "Known combos intact"], ["Bracket (estimate)", "Game changers"], ["Two-card combos", null]]],
+  ["Roles", [["Ramp", "Card draw"], ["Tutor", "Removal"], ["Protection", "Storm"], ["Graveyard hate", "Recursion"], ["Buff", "Interaction"], ["Group hug", "Mill"], ["Life gain", "ETB"], ["LTB", "Triggered"]]],
+  ["Opener", [["Lands in opener", "Keepable opener"], ["Mulligans to a 3-land opener", "MPH (turns 1–4)"]]],
+  ["Turns", [["Land drop T2", "Castable T2"], ["Land drop T3", "Castable T3"], ["Land drop T4", "Castable T4"]]],
+  ["By turn 4", [["Ramp by T2", "4+ mana on T4"], ["Screw by T4", "Flood (8+ of 13)"], ["Tutor by T4", "Combo piece by T4"], ["Game changer by T4", "Graveyard by T4"]]],
+];
+const simFold = new Set();
 const SIMCOL = ["#f2ead6", "#9fd3ff", "#f2b53c", "#8bd450", "#ff8ad1"];
 const simCache = new Map();
 function simRows(name) {
@@ -1260,6 +1292,7 @@ function simView() {
   const sw = swapOf(); const swapKey = sw.out.join("|") + "/" + sw.in.join("|");
   const others = (simOthers != null ? simOthers : (sw.in.length || sw.out.length ? [SWAPPED] : [])).filter((x) => x !== SWAPPED || sw.in.length || sw.out.length);
   const cols = [name, ...others].slice(0, 5);
+  if (cols.length > 1 && !simView.autoFolded) { simFold.add("Roles"); simFold.add("Deck"); simView.autoFolded = true; }
   const key = (x) => (x === SWAPPED ? name + "/" + SWAPPED + swapKey : x);
   // Opening the tab runs it; no extra tap. Results are kept until the deck or swaps change.
   const rows = cols.map((x) => { if (!simCache.has(key(x))) simCache.set(key(x), simRows(x)); return simCache.get(key(x)); });
@@ -1272,10 +1305,14 @@ function simView() {
   const legend = h("div", { class: "simkeys" }, cols.map((x, i) => h("span", { class: "simkey", style: `--c:${SIMCOL[i]}` }, h("b", null, "ABCDE"[i]), " ", label(x),
     i ? h("button", { class: "kx", "aria-label": "Remove " + label(x), onclick: () => setOthers(others.filter((o) => o !== x)) }, "✕") : null)));
   const A = rows[0];
+  const head = (g) => h("button", { class: "simgroup", onclick: () => { simFold.has(g) ? simFold.delete(g) : simFold.add(g); render(); } }, simFold.has(g) ? "▸ " : "▾ ", g);
   const body = cols.length > 1
+    // Comparing: each group's left-hand results, then its right-hand ones, so related rows stack.
     ? h("table", { class: "simcmp n" + cols.length }, h("tr", null, h("th", null, ""), cols.map((x, i) => h("th", { style: `color:${SIMCOL[i]}` }, "ABCDE"[i]))),
-        Object.keys(A).map((k) => h("tr", null, h("td", null, k), rows.map((r, i) => h("td", { style: `color:${SIMCOL[i]}` }, r ? fmt(k, r[k]) : "")))))
-    : h("div", { class: "simgrid" }, Object.keys(A).map((k) => h("div", { class: "simcell" }, h("span", null, k), h("b", null, fmt(k, A[k])))));
+        SIM_GROUPS.map(([g, pairs]) => [h("tr", { class: "grp" }, h("td", { colspan: cols.length + 1 }, head(g))),
+          simFold.has(g) ? null : [...pairs.map((p) => p[0]), ...pairs.map((p) => p[1])].filter((k) => k && k in A).map((k) => h("tr", null, h("td", null, k), rows.map((r, i) => h("td", { style: `color:${SIMCOL[i]}` }, r ? fmt(k, r[k]) : ""))))]))
+    // One deck: two columns, paired so each turn's land drop sits beside its castable odds.
+    : SIM_GROUPS.map(([g, pairs]) => [head(g), simFold.has(g) ? null : h("div", { class: "simgrid" }, pairs.flatMap((p) => p.map((k) => (k && k in A ? h("div", { class: "simcell" }, h("span", null, k), h("b", null, fmt(k, A[k]))) : h("div", { class: "simcell empty" })))))]);
   const report = () => `Magic fish simulator — 1,000 shuffles, on the play\n` + cols.map((x, i) => `${"ABCDE"[i]}: ${label(x)}`).join("\n") + "\n" +
     (others.includes(SWAPPED) ? `Swaps — out: ${sw.out.join(", ") || "none"}; in: ${sw.in.join(", ") || "none"}\n` : "") +
     Object.keys(A).map((k) => `${k}: ${rows.map((r) => (r ? fmt(k, r[k]) : "")).join(" | ")}`).join("\n");
@@ -1300,7 +1337,7 @@ function devPanel() {
       const side = sideOf();
       body = [
         h("div", { class: "devline" }, h("span", null, "Land drop next turn"), h("b", { class: o.landDrop >= 0.8 ? "hi" : o.landDrop < 0.5 ? "lo" : "" }, o.landInHand ? "In hand" : pct(o.landDrop))),
-        h("div", { class: "oddsgrid" }, oddsTable(o, ROLE), oddsTable(o, ROLE2)),
+        h("div", { class: "oddsgrid" }, oddsTable(o, [...ROLE, ...ROLE3.slice(0, 2)]), oddsTable(o, [...ROLE2, ...ROLE3.slice(2)])),
         devFilter.tags.size || devFilter.colors.size || devFilter.types.size ? h("div", { class: "colorfilter" }, h("button", { class: "cf clear", onclick: () => { devFilter.tags.clear(); devFilter.colors.clear(); devFilter.types.clear(); benchQuery = null; render(); } }, "Clear filter")) : null,
         devFilter.tags.size ? benchView() : null];
     }
@@ -1331,7 +1368,7 @@ const bt = (c) => boothMap[c.id] || "Overall";
 const tagOpen = new Set();
 let userTags = (() => { try { return JSON.parse(localStorage.getItem("magicfish.tags") || "{}") || {}; } catch (e) { return {}; } })();
 const saveTags = () => { try { localStorage.setItem("magicfish.tags", JSON.stringify(userTags)); } catch (e) {} };
-const ROLE_TAG = { ramp: "Ramp", draw: "Card draw", tutor: "Tutor", removal: "Removal", protection: "Protection", storm: "Storm", gyhate: "Graveyard hate", recursion: "Recursion", buff: "Buff", interaction: "Interaction", hug: "Group hug", gc: "Game changer" };
+const ROLE_TAG = { mill: "Mill", lifegain: "Life gain", etb: "ETB", ltb: "LTB", trigger: "Triggered", ramp: "Ramp", draw: "Card draw", tutor: "Tutor", removal: "Removal", protection: "Protection", storm: "Storm", gyhate: "Graveyard hate", recursion: "Recursion", buff: "Buff", interaction: "Interaction", hug: "Group hug", gc: "Game changer" };
 function slotGroups(c) {
   const { name: deck, dt } = devDeck();
   const n = c.identity.name, roles = dt.tags[n] || [];

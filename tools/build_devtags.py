@@ -16,6 +16,11 @@ ROLES = {
   "buff": r"\+\d+/\+\d+|gets? \+\d|gains? (flying|trample|double strike|first strike|haste|lifelink)|creatures you control (get|gain|have)",
   "interaction": r"counter target|tap target|can't (attack|block)|sacrifices? (a|an|target)|loses? all abilities|doesn't untap",
   "hug": r"each player (draws|may draw|may put|gains|creates)|each opponent (draws|may draw)|target player draws|each other player",
+  "mill": r"\bmills? (a|one|two|three|four|five|six|seven|eight|nine|ten|x|\d+|that many|half)|\bmill\b",
+  "lifegain": r"gains? (\d+|x|that much|an amount of|life equal)|you gain life|\blifelink\b",
+  "etb": r"\benters\b|enters the battlefield",
+  "ltb": r"leaves the battlefield|\bdies\b|put into a graveyard from the battlefield",
+  "trigger": r"\b(whenever|at the beginning of)\b|\b(landfall|enrage|magecraft|constellation|heroic|alliance|prowess)\b",
 }
 oracle = {}
 for c in json.load(open(sys.argv[2])):
