@@ -1,10 +1,10 @@
 // Offline support. App files: use the network when online (so updates arrive), fall back to the
 // saved copy offline. The rules engine and card data: saved copy first (they are large).
 // Card art and fonts: saved the first time they are shown, then reused.
-const VERSION = "mf-1";
+const VERSION = "mf-2";
 const CORE = ["./", "./index.html", "./app.js", "./worker.js", "./manifest.webmanifest",
   "./engine/ironsmith.js", "./engine/engine.js", "./engine/compiler.js", "./engine/verifier.js",
-  "./engine/engine_bg.wasm.gz", "./data/decks.json", "./data/cards.json", "./icons/icon-192.png", "./icons/icon-180.png"];
+  "./engine/engine_bg.wasm.gz", "./data/decks.json", "./data/cards.json", "./data/devtags.json", "./icons/icon-192.png", "./icons/icon-180.png"];
 const BIG = /engine_bg\.wasm\.gz$|\/data\/cards\.json$/;
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(CORE)).then(() => self.skipWaiting()));

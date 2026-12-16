@@ -12,9 +12,11 @@ OVERFLOW = """() => { const W = innerWidth, H = innerHeight; const bad = [];
 def busy(pg): pg.wait_for_selector(".tabs:not(.busy)", timeout=120000)
 with sync_playwright() as p:
     b = p.chromium.launch()
-    ctx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True)
+    ctx = b.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, service_workers="block")
     pg = ctx.new_page(); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
+    import os
+    if os.path.exists("/tmp/fake.jpg"): pg.route("https://cards.scryfall.io/**", lambda r: r.fulfill(path="/tmp/fake.jpg", content_type="image/jpeg"))
     pg.goto(f"http://localhost:{port}/index.html"); pg.wait_for_selector(".btn.gold", timeout=20000)
     if bot:
         pg.click("text=Add a seat")
@@ -29,7 +31,7 @@ with sync_playwright() as p:
         except Exception: trail.append("TIMEOUT"); break
         t = pg.query_selector(".toast")
         if t: trail.append("TOAST " + t.inner_text()[:120]); t.click()
-        where = pg.inner_text(".tabs .where")
+        where = pg.inner_text(".phasebar .where")
         dock = pg.query_selector(".dock")
         ask = pg.inner_text(".dock .ask") if dock and pg.query_selector(".dock .ask") else ("<tabs>" if not dock else "<dock>")
         trail.append(where.split("\n")[0] + " | " + ask[:50]); print("STEP", trail[-1], flush=True)
@@ -67,43 +69,45 @@ with sync_playwright() as p:
             g.click(); continue
         if dock:
             if "mull" not in shots: shots.add("mull"); pg.screenshot(path=out + "/1 Mulligan.png")
-            if ask.startswith("Keep"): pg.click('.dock button:text-is("Keep")'); continue
+            if pg.query_selector('.actionbar button:text-is("Keep")'):
+                if "mull" not in shots: shots.add("mull"); pg.screenshot(path=out + "/1 Mulligan.png")
+                pg.click('.actionbar button:text-is("Keep")'); continue
             if ask.startswith("Pay"):
-                if pg.query_selector(".dock >> text=did not find a way"): pg.click('.dock button:text-is("Cancel")')
-                else: pg.click('.dock button:text-is("Pay automatically")')
+                if pg.query_selector(".dock >> text=did not find a way"): pg.click(':is(.dock,.actionbar) button:text-is("Cancel")')
+                else: pg.click(':is(.dock,.actionbar) button:text-is("Pay automatically")')
                 continue
             if ask.startswith("Declare attackers"):
                 if "atk" not in shots: shots.add("atk"); pg.screenshot(path=out + "/4 Attack panel.png")
-                sa = pg.query_selector('.dock button:text-is("Select all")')
+                sa = pg.query_selector(':is(.dock,.actionbar) button:text-is("Select all")')
                 if sa: sa.click()
                 else:
                     pk = pg.query_selector(".dock .pick:not(.on)")
                     if pk: pk.click()
-                g = pg.query_selector(".dock .row .btn.gold:not([disabled])")
-                (g or pg.query_selector('.dock button:text-is("No attack")')).click(); continue
+                g = pg.query_selector(":is(.dock,.actionbar) .btn.gold:not([disabled])")
+                (g or pg.query_selector(':is(.dock,.actionbar) button:text-is("No attack")')).click(); continue
             for _ in range(6):
-                g = pg.query_selector(".dock .btn.gold:not([disabled])")
+                g = pg.query_selector(":is(.dock,.actionbar) .btn.gold:not([disabled])")
                 if g: break
-                pk = pg.query_selector(".dock .pick:not(.on)") or pg.query_selector(".dock .tile:not(.sel)")
+                pk = pg.query_selector(".dock .pick:not(.on)") or pg.query_selector(".dock .tile:not(.sel)") or pg.query_selector(".dock .art:not(.sel), .dock .artfb:not(.sel) .tile")
                 if not pk: break
                 pk.click()
-            g = pg.query_selector(".dock .btn.gold:not([disabled])")
+            g = pg.query_selector(":is(.dock,.actionbar) .btn.gold:not([disabled])")
             if g: g.click(); pg.wait_for_timeout(350); continue
-            c = pg.query_selector('.dock button:text-is("Cancel")')
+            c = pg.query_selector(':is(.dock,.actionbar) button:text-is("Cancel")')
             if c: c.click(); continue
             trail.append("STUCK " + pg.inner_text(".dock")[:200]); break
         # action tabs: maybe cast something from hand
         if pg.query_selector(".handstrip.can") and random.random() < 0.9:
             pg.click(".handstrip"); pg.wait_for_selector(".handsheet")
             if "hand" not in shots: shots.add("hand"); pg.screenshot(path=out + "/3 Hand fly-up.png")
-            can = pg.query_selector_all(".handsheet .tile.can")
-            lands = [c for c in can if "Land" in c.inner_text()]
+            can = pg.query_selector_all(".handsheet .art.can")
+            lands = [c for c in can if "Land" in (c.get_attribute("data-type") or "")]
             if not (lands or can):
                 trail.append("NOCAN " + str(pg.evaluate("() => [...document.querySelectorAll('.handsheet .tile')].map(t=>t.className)")) + " strip=" + pg.inner_text(".handstrip")); break
             pick = (lands or can)[0]
             pick.click(); pg.wait_for_selector(".carousel"); pg.wait_for_timeout(300)
             vis = pg.evaluate("() => { const c = document.getElementById('carousel'); return Math.round(c.scrollLeft / c.clientWidth); }")
-            g = pg.query_selector(f".carousel .slide:nth-child({vis+1}) .btn.gold")
+            g = pg.query_selector(".sheetfoot .btn.gold")
             if g: g.click(); pg.wait_for_timeout(350); continue
             pg.click('.sheet button:text-is("Close")')
         if "table" not in shots and len(pg.query_selector_all(".half.mine .mini")) >= 6:
