@@ -74,7 +74,9 @@ with sync_playwright() as p:
                 pg.click('.actionbar button:text-is("Keep")'); continue
             if ask.startswith("Pay"):
                 if pg.query_selector(".dock >> text=did not find a way"): pg.click(':is(.dock,.actionbar) button:text-is("Cancel")')
-                else: pg.click(':is(.dock,.actionbar) button:text-is("Pay automatically")')
+                else:
+                    if "pay" not in shots: shots.add("pay"); pg.screenshot(path=out + "/8 Pay.png")
+                    pg.click(':is(.dock,.actionbar) button:text-is("Pay automatically")')
                 continue
             if ask.startswith("Declare attackers"):
                 if "atk" not in shots: shots.add("atk"); pg.screenshot(path=out + "/4 Attack panel.png")
@@ -98,7 +100,7 @@ with sync_playwright() as p:
             trail.append("STUCK " + pg.inner_text(".dock")[:200]); break
         # action tabs: maybe cast something from hand
         if pg.query_selector(".handstrip.can") and random.random() < 0.9:
-            pg.click(".handstrip"); pg.wait_for_selector(".handsheet")
+            pg.click(".handstrip .hs.hand"); pg.wait_for_selector(".handsheet")
             if "hand" not in shots: shots.add("hand"); pg.screenshot(path=out + "/3 Hand fly-up.png")
             can = pg.query_selector_all(".handsheet .art.can")
             lands = [c for c in can if "Land" in (c.get_attribute("data-type") or "")]

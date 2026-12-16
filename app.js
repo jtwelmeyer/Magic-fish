@@ -533,7 +533,7 @@ function fitDrawers() {
 }
 function half(pid, mirrored) {
   const rows = mirrored ? ["land", "perm", "crea"] : ["crea", "perm", "land"];
-  const zones = mirrored ? ["library", "command", "graveyard", "exile"] : ["exile", "graveyard", "command", "library"];
+  const zones = mirrored ? ["command", "graveyard", "exile"] : ["exile", "graveyard", "command"]; // library lives in the hand bar
   const mineSide = pid === me();
   const ci = combatInfo();
   const lrail = h("div", { class: "lrail" }, rows.map((k) => {
@@ -613,7 +613,7 @@ function renderTable() {
     h("div", { class: "who" }, h("b", { class: "nmx" }, "Dev mode"), h("span", { class: "stat" }, deckOf[cur.seat] || "")), h("span", { class: "nav" }),
     h("button", { class: "btn ghost menu", onclick: openMenu, "aria-label": "Menu" }, "☰")) : h("div", { class: "oppbar" },
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Previous opponent", onclick: () => { oppIdx = (oppIdx + opps.length - 1) % opps.length; render(); } }, "‹") : h("span", { class: "nav" }),
-    h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") + (o && pickInfo() && pickInfo().cands.has(o.id) ? " tgt" : ""), onclick: () => { const p = pickInfo(); if (o && p && p.cands.has(o.id)) p.pick(o.id); } }, o ? [h("b", { class: "nmx", style: (() => { const ci = combatInfo(); const col = ci && ci.color.get(o.id); return col ? `box-shadow:inset 0 -4px 0 ${col};padding:0 4px` : null; })() }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} cards`, pool(o))] : ""),
+    h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") + (o && pickInfo() && pickInfo().cands.has(o.id) ? " tgt" : ""), onclick: () => { const p = pickInfo(); if (o && p && p.cands.has(o.id)) p.pick(o.id); } }, o ? [h("b", { class: "nmx", style: (() => { const ci = combatInfo(); const col = ci && ci.color.get(o.id); return col ? `box-shadow:inset 0 -4px 0 ${col};padding:0 4px` : null; })() }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} in hand · ${zoneCount("library", o.id)} in library`, pool(o))] : ""),
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Next opponent", onclick: () => { oppIdx = (oppIdx + 1) % opps.length; render(); } }, "›") : h("span", { class: "nav" }),
     h("button", { class: "btn ghost menu", onclick: openMenu, "aria-label": "Menu" }, "☰"));
   const stack = g.stack.length ? stackPane(g) : null;
@@ -634,19 +634,21 @@ function renderTable() {
   if (panel && panel.classList.contains("pickbar")) take(panel.querySelector(".acts"));
   if (panel && panel.classList.contains("dock")) {
     const last = panel.lastElementChild;
-    if (last && (last.matches(".row") || last.matches("button.btn")) && !last.matches(".hide")) take(last);
+    if (last && (last.matches(".row") || last.matches("button.btn")) && !last.matches(".hide") && !last.matches(".sub,.ask")) take(last);
   }
   tabs.classList.add("actionbar");
   tabs.prepend(...moved);
-  const phase = h("div", { class: "phasebar" + (busy ? " busy" : "") }, where);
-  return [oppBar, stage, handStrip(), phase, tabs];
+  const phase = h("div", { class: "phasebar" + (busy ? " busy" : "") }, where, h("span", { class: "life" }, `${(playerById(mine) || {}).life} life`));
+  // Buttons sit closest to the battlefield; information below them.
+  return [oppBar, stage, tabs, handStrip(), phase];
 }
 
 function handStrip() {
   const hand = sortedHand();
   const n = hand.filter(canAct).length;
-  return h("button", { class: "handstrip" + (n ? " can" : ""), onclick: openHandPanel },
-    h("span", null, h("b", null, `Cards in hand (${hand.length})`)), h("span", null, `${(playerById(me()) || {}).life} life ▴`));
+  return h("div", { class: "handstrip" + (n ? " can" : "") },
+    h("button", { class: "hs hand", onclick: openHandPanel }, h("b", null, `Hand (${hand.length})`), " ▴"),
+    h("button", { class: "hs lib", onclick: () => openZone("library", me()) }, "Library ", h("b", null, zoneCount("library", me()))));
 }
 function openHandPanel() {
   sheetKind = "hand";
@@ -1244,8 +1246,12 @@ function renderDock() {
   const D = (...kids) => {
     const flat = kids.flat(Infinity).filter(Boolean);
     const isInfo = (k) => k.classList && (k.classList.contains("ask") || k.classList.contains("sub"));
-    const last = flat[flat.length - 1];
-    const acts = last && !isInfo(last) && (last.matches("button.btn") || last.matches(".row")) ? [last] : [];
+    // The action row is the last row that holds a main (gold) button, or a lone main button.
+    const isActs = (k) => k.matches && (k.matches("button.btn.gold") || (k.matches(".row") && k.querySelector(".btn.gold, .btn.danger, .btn.warn")));
+    let actEl = null;
+    for (let i = flat.length - 1; i >= 0; i--) if (!isInfo(flat[i]) && isActs(flat[i])) { actEl = flat[i]; break; }
+    if (!actEl) { const last = flat[flat.length - 1]; if (last && !isInfo(last) && (last.matches("button.btn") || last.matches(".row"))) actEl = last; }
+    const acts = actEl ? [actEl] : [];
     const body = flat.filter((k) => !acts.includes(k));
     return h("div", { class: cls }, head, body.filter((k) => !isInfo(k)), body.filter(isInfo), acts);
   };
@@ -1312,7 +1318,6 @@ function renderDock() {
           h("button", { class: "btn gold", onclick: () => { payTried = inp.cardId + ":" + gv().turn; answer({ type: "pay", auto: true }); } }, "Pay automatically"),
           inp.canConfirmFromPool ? h("button", { class: "btn", onclick: () => answer({ type: "pay", auto: false }) }, "Pay from mana pool") : null,
           h("button", { class: "btn danger", onclick: () => { payTried = null; answer({ type: "cancel" }); } }, "Cancel")),
-        sources.length ? h("div", { class: "sub" }, "Or choose sources yourself:") : null,
         h("div", { class: "acts" }, sources.map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) },
           a.type === "undoMana" ? "Undo " + nameOf(a.cardId) : a.type === "payLife" ? `Pay ${a.amount} life` : a.type === "useResource" || a.type === "releaseResource" ? `${a.type === "useResource" ? "Use" : "Release"} ${a.resource}: ${nameOf(a.cardId)}` : [nameOf(a.cardId), " ", (a.producedMana || []).map((m) => h("span", { class: "pip " + m.color }, m.color))]))));
     }
