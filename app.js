@@ -919,9 +919,19 @@ function pickIn() {
   };
   render();
 }
+// Odds-tab filter: tap a role row or a colour to narrow the library, graveyard and sideboard rows.
+// Roles combine as "any of"; colours combine as "any of"; a card must pass both.
+const devFilter = { tags: new Set(), colors: new Set() };
+function colorsOf(n) { const d = CARDS[n]; const ci = d ? (d.colorIdentity || []).join("") : (COLL && COLL.get(n) ? COLL.get(n).ci : ""); return ci || "C"; }
+function passFilter(n) {
+  if (devFilter.tags.size && ![...devFilter.tags].some((k) => (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k)))) return false;
+  if (devFilter.colors.size && ![...colorsOf(n)].some((x) => devFilter.colors.has(x))) return false;
+  return true;
+}
+const flip = (set, v) => { set.has(v) ? set.delete(v) : set.add(v); render(); };
 function oddsTable(o, roles) {
   return h("table", { class: "odds" }, h("tr", null, h("th", null, ""), h("th", null, "Left"), h("th", null, "Next"), h("th", null, "Next 3")),
-    roles.map(([k, label]) => { const r = o.byKey[k]; return h("tr", { class: r.K ? "" : "none" }, h("td", null, label), h("td", null, r.K), h("td", null, pct(r.next)), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three)))); }));
+    roles.map(([k, label]) => { const r = o.byKey[k]; return h("tr", { class: (r.K ? "" : "none") + (devFilter.tags.has(k) ? " fon" : ""), onclick: () => flip(devFilter.tags, k) }, h("td", null, label), h("td", null, r.K), h("td", null, pct(r.next)), h("td", null, h("span", { class: "pbar", style: `--w:${Math.round(r.three * 100)}%` }, pct(r.three)))); }));
 }
 function devOdds() {
   const pool = unseenPool(); if (!pool) return null;
@@ -998,9 +1008,11 @@ function devPanel() {
       body = [
         h("div", { class: "devline" }, h("span", null, "Land drop next turn"), h("b", { class: o.landDrop >= 0.8 ? "hi" : o.landDrop < 0.5 ? "lo" : "" }, o.landInHand ? "In hand" : pct(o.landDrop))),
         h("div", { class: "oddsgrid" }, oddsTable(o, ROLE), oddsTable(o, ROLE2)),
-        strip("Library", lib, (n) => openNameCard(n)),
-        strip("Graveyard", grave, (n) => openNameCard(n)),
-        strip("Sideboard", side, (n) => openNameCard(n, sideCardButtons(n), whyOf(n)), h("button", { class: "tagadd", "aria-label": "Add to sideboard", onclick: pickIn }, "+"))];
+        h("div", { class: "colorfilter" }, [...(devDeck().dt.ci || "") || "C", ...((devDeck().dt.ci || "").length ? ["C"] : [])].map((x) => h("button", { class: "cf" + (devFilter.colors.has(x) ? " on" : ""), "aria-label": "Filter " + x, onclick: () => flip(devFilter.colors, x) }, h("span", { class: "pip " + x }, x))),
+          devFilter.tags.size || devFilter.colors.size ? h("button", { class: "cf clear", onclick: () => { devFilter.tags.clear(); devFilter.colors.clear(); render(); } }, "Clear filter") : null),
+        strip("Library", lib.filter(passFilter), (n) => openNameCard(n)),
+        strip("Graveyard", grave.filter(passFilter), (n) => openNameCard(n)),
+        strip("Sideboard", side.filter(passFilter), (n) => openNameCard(n, sideCardButtons(n), whyOf(n)), h("button", { class: "tagadd", "aria-label": "Add to sideboard", onclick: pickIn }, "+"))];
     }
   } else if (devTab === "combos") {
     body = combosView();
