@@ -76,7 +76,6 @@ let setup = loadSetup();
 let modes = [];
 let handOrder = [];      // your own left-to-right order of the hand
 let tray = null;         // open battlefield tray: { pid, kind: "group"|"zone", key, fresh, shown }
-let zoneMemo = null;     // last seen library/graveyard per player, to spot milling
 let sheetIdx = 0;        // which hand card the large view shows
 let sheetOrder = null;   // hand card ids, frozen while the large view is open
 let votedNow = {};       // card id -> "up"|"down" for this turn, so a second tap undoes
@@ -152,7 +151,7 @@ async function startGame() {
     log = [];
     modes = chosen.map((c) => c.mode);
     deckOf = chosen.map((c) => c.def.name);
-    handOrder = []; tray = null; zoneMemo = null; votedNow = {}; sheetIdx = 0;
+    handOrder = []; tray = null; votedNow = {}; sheetIdx = 0;
     await call("options", { fullControl });
     cur = await call("start", { names, decks: chosen.map((c, i) => buildDeck(c.def, names[i])), life: 40, seed, modes: chosen.map((c) => c.mode) });
     saved = { start: { names, deckNames: deckOf, life: 40, seed, modes }, fullControl, events: [] };
@@ -180,7 +179,7 @@ async function resumeGame(g) {
     const res = await call("replay", { start: { names: st.names, decks: defs.map((d, i) => buildDeck(d, st.names[i])), life: st.life, seed: st.seed, modes: st.modes }, fullControl: g.fullControl, events: g.events });
     for (const ev of g.events) if (ev.opt) fullControl = !!ev.opt.fullControl;
     cur = res; saved = { start: st, fullControl: g.fullControl, events: g.events.slice(0, res.replayed) };
-    handOrder = g.handOrder || []; tray = null; zoneMemo = null; log = g.log || []; votedNow = g.votedNow || {}; sheetIdx = 0;
+    handOrder = g.handOrder || []; tray = null; log = g.log || []; votedNow = g.votedNow || {}; sheetIdx = 0;
     if (res.diverged) toastMsg = "The saved game could only be partly restored.";
     saveGame();
   } catch (e) {
@@ -535,25 +534,19 @@ function renderTray() {
       hidden > 0 ? h("div", { class: "facedown" }, `${hidden} face down`) : null,
       !total ? h("span", { class: "empty" }, "Empty") : null));
 }
-// Milling: cards leaving a library for the graveyard open that graveyard and land one at a time.
+// Milling: the engine worker reports cards that went from a library to a graveyard. That
+// graveyard's tray opens and the cards land one at a time.
 function watchMill() {
-  if (!cur || !cur.state) return;
-  const now = {};
-  for (const p of gv().players) now[p.id] = { lib: zoneCount("library", p.id), grave: zoneCards("graveyard", p.id).map((c) => c.id) };
-  const before = zoneMemo; zoneMemo = now;
-  if (!before) return;
-  for (const [pid, z] of Object.entries(now)) {
-    const b = before[pid]; if (!b) continue;
-    const added = z.grave.filter((id) => !b.grave.includes(id));
-    const milled = Math.min(added.length, b.lib - z.lib);
-    if (milled > 0) {
-      const ids = added.slice(-milled);
-      tray = { pid, kind: "zone", key: "graveyard", fresh: new Map(ids.map((id, i) => [id, i])), shown: 0 };
-      const mine = tray;
-      const tick = () => { if (tray !== mine) return; mine.shown++; render(); const r = document.getElementById("trayrow"); if (r) r.scrollLeft = r.scrollWidth; if (mine.shown < ids.length) setTimeout(tick, 320); };
-      setTimeout(tick, 250);
-      return;
-    }
+  const m = (cur && cur.milled) || {};
+  for (const [pid, ids0] of Object.entries(m)) {
+    const inGrave = new Set(zoneCards("graveyard", pid).map((c) => c.id));
+    const ids = ids0.filter((id) => inGrave.has(id));
+    if (!ids.length) continue;
+    tray = { pid, kind: "zone", key: "graveyard", fresh: new Map(ids.map((id, i) => [id, i])), shown: 0 };
+    const mine = tray;
+    const tick = () => { if (tray !== mine) return; mine.shown++; render(); if (mine.shown < ids.length) setTimeout(tick, 320); };
+    setTimeout(tick, 250);
+    return;
   }
 }
 

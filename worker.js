@@ -4,6 +4,30 @@ import init, { WasmGame } from "./engine/ironsmith.js";
 
 let game = null;
 let seats = []; // "human" | "passive" | "bot"
+// Mill tracking. Each player's own view shows their hand, so a card that reaches a graveyard
+// without having been seen anywhere outside the library came from the library: a mill.
+let millMemo = null, milledAcc = {};
+function trackMill() {
+  const now = {};
+  for (let i = 0; i < seats.length; i++) {
+    const g = game.manabrewView(i).state.gameView, pid = "player-" + i;
+    const seen = new Set();
+    for (const z of g.zones) if (z.zone !== "library") for (const c of z.cards) seen.add(c.id);
+    for (const s of g.stack) for (const k of ["id", "cardId", "sourceId"]) if (s[k]) seen.add(s[k]);
+    const lib = (g.zones.find((z) => z.zone === "library" && z.ownerId === pid) || {}).count || 0;
+    const grave = ((g.zones.find((z) => z.zone === "graveyard" && z.ownerId === pid) || {}).cards || []).map((c) => c.id);
+    now[pid] = { seen, lib, grave };
+  }
+  const before = millMemo; millMemo = now;
+  if (!before) return;
+  for (const [pid, z] of Object.entries(now)) {
+    const b = before[pid]; if (!b) continue;
+    const fromLib = z.grave.filter((id) => !b.grave.includes(id) && !b.seen.has(id));
+    const n = Math.min(fromLib.length, b.lib - z.lib);
+    if (n > 0) (milledAcc[pid] = milledAcc[pid] || []).push(...fromLib.slice(-n));
+  }
+}
+const takeMilled = () => { const m = milledAcc; milledAcc = {}; return m; };
 let autoLog = [];
 let opts = { fullControl: false };
 let turnOwner = {};   // engine turn number -> active player id, to count each player's own turns
@@ -39,7 +63,7 @@ async function boot() {
 }
 
 function start({ names, decks, life, seed, modes }) {
-  seats = modes;
+  seats = modes; millMemo = null; milledAcc = {};
   autoLog = [];
   turnOwner = {};
   stoppedMain = "";
@@ -145,10 +169,11 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
 function advance() {
   let lastPay = null;
   for (let i = 0; i < 3000; i++) {
+    trackMill();
     const { seat, view } = pending();
     const gv = view.state.gameView;
     if (seat < 0 || gv.gameOver || (view.prompt && view.prompt.input.type === "gameOver")) {
-      return { seat: seat < 0 ? 0 : seat, state: view.state, prompt: null, over: true, log: autoLog.splice(0), playerTurn: playerTurn(gv) };
+      return { seat: seat < 0 ? 0 : seat, state: view.state, prompt: null, over: true, log: autoLog.splice(0), playerTurn: playerTurn(gv), milled: takeMilled() };
     }
     const inp = view.prompt.input;
     const mode = seats[seat];
@@ -174,7 +199,7 @@ function advance() {
           continue;
         }
       }
-      return { seat, state: view.state, prompt: view.prompt, over: false, log: autoLog.splice(0), playerTurn: pt };
+      return { seat, state: view.state, prompt: view.prompt, over: false, log: autoLog.splice(0), playerTurn: pt, milled: takeMilled() };
     }
     const key = inp.type === "payManaCost" ? seat + ":" + inp.cardId : null;
     const out = autoAnswer(inp, gv, seat, mode, key !== null && key === lastPay);
@@ -199,12 +224,12 @@ function replay({ start: startArgs, fullControl, events }) {
   let done = 0;
   for (const ev of events) {
     if (ev.opt) { Object.assign(opts, ev.opt); done++; continue; }
-    if (!res.prompt || res.prompt.input.type !== ev.type) return Object.assign(res, { replayed: done, diverged: true });
+    if (!res.prompt || res.prompt.input.type !== ev.type) return Object.assign(res, { replayed: done, diverged: true, milled: {} });
     game.manabrewRespond(res.seat, res.prompt.promptId, { type: ev.type, output: ev.output });
     res = advance();
     done++;
   }
-  return Object.assign(res, { replayed: done, diverged: false });
+  return Object.assign(res, { replayed: done, diverged: false, milled: {} });
 }
 
 function respond({ seat, promptId, type, output }) {
