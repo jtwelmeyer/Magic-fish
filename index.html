@@ -223,6 +223,23 @@ table.odds tr.fon td:first-child{box-shadow:inset 4px 0 0 var(--pick)}
 .cf{min-width:40px;min-height:36px;border-radius:10px;border:1.5px solid #34503f;background:transparent;color:var(--ink);font:inherit;font-size:13px;opacity:.55}
 .cf.on{opacity:1;border:3px solid var(--pick)}
 .cf.clear{opacity:1;margin-left:auto;padding:0 10px}
+/* tab + drawer = one tile */
+.dtile{display:flex;align-items:stretch;min-width:0;max-width:calc(100% + 8px);border:1.5px solid var(--line);background:var(--felt-2);pointer-events:auto}
+.dtile.fromL{margin-left:-8px;border-left:0;border-radius:0 12px 12px 0}
+.dtile.fromR{margin-right:-8px;border-right:0;border-radius:12px 0 0 12px}
+.dtile.anim.fromL{animation:slideL .18s ease-out}.dtile.anim.fromR{animation:slideR .18s ease-out}
+.dtile .drawer{flex:0 1 auto;min-width:0;max-width:none;border:0;border-radius:0;background:transparent;padding:4px;animation:none}
+.dtile .dhandle{flex:0 0 26px;align-self:stretch;height:auto;border:0;border-radius:0;background:transparent;color:var(--gold);font-size:15px}
+.dtile.shut .dhandle{flex-basis:24px}
+.lrail .zbtn.joined{border-top-right-radius:0;border-bottom-right-radius:0;border-right-color:transparent}
+.rrail .zbtn.joined{border-top-left-radius:0;border-bottom-left-radius:0;border-left-color:transparent}
+.zbtn.joined.open,.zbtn.joined.open+*{background:var(--felt-2)}
+.lane{gap:0}
+.rslot{gap:0}
+.drawer.fromR{box-shadow:none}
+.rslot .dtile{box-shadow:-6px 0 14px rgba(0,0,0,.45)}
+.lrail .zbtn.joined.open{border-color:var(--line);border-right-color:transparent;background:var(--felt-2)}
+.rrail .zbtn.joined.open{border-color:var(--line);border-left-color:transparent;background:var(--felt-2)}
 </style>
 </head>
 <body>

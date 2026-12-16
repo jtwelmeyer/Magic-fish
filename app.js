@@ -510,24 +510,25 @@ const drawerShut = new Set();
 const drawerKey = (pid, kind, key) => pid + ":" + kind + ":" + key;
 let drawerMoved = null; // only the drawer just opened slides; the rest stay still on redraws
 function toggleDrawer(pid, kind, key) { const k = drawerKey(pid, kind, key); drawerShut.has(k) ? drawerShut.delete(k) : drawerShut.add(k); drawerMoved = k; tray = null; render(); drawerMoved = null; }
+// The tab and its drawer read as one tile: same height, joined edge, a gold arrow at the open end.
 function drawerFace(pid, kind, key, side, cards, open, body) {
   if (!cards.length) return null;
-  const handle = h("button", { class: "dhandle", "aria-label": open ? "Fold in" : "Slide out", onclick: () => toggleDrawer(pid, kind, key) }, side === "L" ? (open ? "◁" : "▷") : (open ? "▷" : "◁"));
-  if (!open) return handle;
-  const d = h("div", { class: "drawer from" + side + (drawerMoved === drawerKey(pid, kind, key) ? " anim" : ""), id: `drawer-${pid}-${key}` }, body);
-  return side === "L" ? [d, handle] : [handle, d];
+  const handle = h("button", { class: "dhandle", "aria-label": open ? "Fold in" : "Slide out", onclick: () => toggleDrawer(pid, kind, key) }, side === "L" ? (open ? "◀" : "▶") : (open ? "▶" : "◀"));
+  if (!open) return h("div", { class: "dtile shut from" + side }, handle);
+  const d = h("div", { class: "drawer", id: `drawer-${pid}-${key}` }, body);
+  return h("div", { class: "dtile from" + side + (drawerMoved === drawerKey(pid, kind, key) ? " anim" : "") }, side === "L" ? [d, handle] : [handle, d]);
 }
 // Drawers from the two sides never cover each other: a left drawer that meets an open drawer
 // from the right stops short of it and swipes instead.
 function fitDrawers() {
   for (const halfEl of document.querySelectorAll(".half")) {
-    const rights = [...halfEl.querySelectorAll(".rslot")].map((s) => { const d = s.querySelector(".drawer, .dhandle"); return d && d.getBoundingClientRect(); }).filter(Boolean);
+    const rights = [...halfEl.querySelectorAll(".rslot .dtile")].map((d) => d.getBoundingClientRect());
     for (const lane of halfEl.querySelectorAll(".lane")) {
-      const d = lane.querySelector(".drawer"); if (!d) continue;
-      const L = lane.getBoundingClientRect();
+      const t = lane.querySelector(".dtile:not(.shut)"); if (!t) continue;
+      const L = t.getBoundingClientRect();
       let edge = Infinity;
       for (const r of rights) if (r.bottom > L.top + 4 && r.top < L.bottom - 4) edge = Math.min(edge, r.left);
-      d.style.maxWidth = edge === Infinity ? "" : Math.max(60, edge - L.left - 36) + "px";
+      t.style.maxWidth = edge === Infinity ? "" : Math.max(70, edge - L.left - 6) + "px";
     }
   }
 }
@@ -540,7 +541,7 @@ function half(pid, mirrored) {
     const cards = groupCards(pid, k);
     const live = (mineSide && cards.some(canAct)) || (ci && k === "crea" && cards.some((c) => ci.eligible.has(c.id) || ci.targetable.has(c.id)));
     const open = !drawerShut.has(drawerKey(pid, "group", k));
-    return h("button", { class: "zbtn" + (live ? " can" : "") + (cards.length && open ? " open" : ""), onclick: () => toggleDrawer(pid, "group", k) }, h("span", { class: "zl" }, GROUPS[k].short), h("b", null, cards.length));
+    return h("button", { class: "zbtn" + (live ? " can" : "") + (cards.length ? " joined" : "") + (cards.length && open ? " open" : ""), onclick: () => toggleDrawer(pid, "group", k) }, h("span", { class: "zl" }, GROUPS[k].short), h("b", null, cards.length));
   }));
   const field = h("div", { class: "field" }, rows.map((k) => {
     const cards = groupCards(pid, k);
@@ -560,7 +561,7 @@ function half(pid, mirrored) {
     const live = mineSide && zoneActs(z).length > 0;
     const has = z !== "library" && zoneCards(z, pid).some((c) => c.visibility !== "hidden");
     const open = has && !drawerShut.has(drawerKey(pid, "zone", z));
-    return h("button", { class: "zbtn" + (live ? " can" : "") + (open ? " open" : ""), onclick: () => (has ? toggleDrawer(pid, "zone", z) : openZone(z, pid)) }, h("span", { class: "zl" }, ZONES[z]), h("b", null, zoneCount(z, pid)));
+    return h("button", { class: "zbtn" + (live ? " can" : "") + (has ? " joined" : "") + (open ? " open" : ""), onclick: () => (has ? toggleDrawer(pid, "zone", z) : openZone(z, pid)) }, h("span", { class: "zl" }, ZONES[z]), h("b", null, zoneCount(z, pid)));
   }));
   return h("div", { class: "half" + (mirrored ? " opp" : " mine") }, lrail, field, rrail, rdrawers, tray && tray.pid === pid ? renderTray() : null);
 }
@@ -610,7 +611,7 @@ function renderTable() {
   const o = opps[oppIdx];
   const pool = (p) => Object.entries(p.manaPool || {}).filter(([, n]) => n > 0).map(([c, n]) => [...Array(Math.min(n, 9))].map(() => h("span", { class: "pip " + c }, c)));
   const oppBar = isGoldfish() ? h("div", { class: "oppbar" }, h("span", { class: "nav" }),
-    h("div", { class: "who" }, h("b", { class: "nmx" }, "Dev mode"), h("span", { class: "stat" }, deckOf[cur.seat] || "")), h("span", { class: "nav" }),
+    h("div", { class: "who" }, h("b", { class: "nmx" }, "Dev mode · ", deckOf[cur.seat] || ""), (() => { const d = devDeck(); if (!d.def) return null; const br = bracketOf(d.def.cards); return h("span", { class: "stat" }, `Bracket ≈${br.b}` + (br.why.length ? " · " + br.why.join(", ") : "")); })()), h("span", { class: "nav" }),
     h("button", { class: "btn ghost menu", onclick: openMenu, "aria-label": "Menu" }, "☰")) : h("div", { class: "oppbar" },
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Previous opponent", onclick: () => { oppIdx = (oppIdx + opps.length - 1) % opps.length; render(); } }, "‹") : h("span", { class: "nav" }),
     h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") + (o && pickInfo() && pickInfo().cands.has(o.id) ? " tgt" : ""), onclick: () => { const p = pickInfo(); if (o && p && p.cands.has(o.id)) p.pick(o.id); } }, o ? [h("b", { class: "nmx", style: (() => { const ci = combatInfo(); const col = ci && ci.color.get(o.id); return col ? `box-shadow:inset 0 -4px 0 ${col};padding:0 4px` : null; })() }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} in hand · ${zoneCount("library", o.id)} in library`, pool(o))] : ""),
@@ -865,9 +866,12 @@ function deckStats(list) {
   for (const [k, label] of [...ROLE.slice(1, 5), ...ROLE2]) out[label] = list.filter((n) => rolesOf(n).includes(k)).length;
   const combos = devDeck().dt.combos; const set = new Set(list.concat(devDeck().def.commanders));
   out["Known combos intact"] = combos.filter((x) => x.pieces.every((p) => set.has(p))).length;
+  const br = bracketOf(list);
+  out["Bracket (estimate)"] = br.b; out["Game changers"] = br.gc.length; out["Two-card combos"] = br.two.length;
   return out;
 }
 const PCT = new Set(["Keepable opener", "Land drop T2", "Land drop T3", "Land drop T4", "Ramp by T2", "4+ mana on T4", "Castable T2", "Castable T3", "Screw by T4", "Flood (8+ of 13)", "Tutor by T4", "Combo piece by T4", "Game changer by T4"]);
+const NEUTRAL = new Set(["Cards", "Lands", "Bracket (estimate)", "Game changers", "Two-card combos"]);
 const LOWER_IS_BETTER = new Set(["Screw by T4", "Flood (8+ of 13)", "Avg cost (spells)"]);
 function swappedList() {
   const { def } = devDeck(); const sw = swapOf();
@@ -993,6 +997,61 @@ function strategyView() {
   return [box, h("div", { class: "devsub" }, "Add a combo line"), h("div", { class: "chips" }, lines.map((l) => h("button", { class: "chip", onclick: () => add(l) }, l)))];
 }
 
+// ---- one search box, Scryfall-style ----
+// t:creature  t:goblin  o:"draw a card"  mv<=3  mv=2  c:r  id:wb  n:bolt  is:land  -t:land  plain words match name or text.
+let devQuery = "";
+function parseQuery(q) {
+  const parts = q.match(/-?[a-z]+(?:<=|>=|!=|[:=<>])(?:"[^"]*"|\S+)|-?"[^"]*"|\S+/gi) || [];
+  return parts.map((p) => {
+    let neg = false; if (p.startsWith("-")) { neg = true; p = p.slice(1); }
+    const m = p.match(/^([a-z]+)(<=|>=|!=|[:=<>])(.*)$/i);
+    const val = (s) => s.replace(/^"|"$/g, "").toLowerCase();
+    if (m) return { neg, key: m[1].toLowerCase(), op: m[2], v: val(m[3]) };
+    return { neg, key: "", op: ":", v: val(p) };
+  });
+}
+function cmpNum(a, op, b) { return op === "<" ? a < b : op === ">" ? a > b : op === "<=" ? a <= b : op === ">=" ? a >= b : op === "!=" ? a !== b : a === b; }
+function matchTerm(n, t) {
+  const ci = cardInfo(n), type = (ci.type || "").toLowerCase(), text = (ci.text || "").toLowerCase(), name = n.toLowerCase();
+  const cols = colorsOf(n).toLowerCase();
+  switch (t.key) {
+    case "t": case "type": return type.includes(t.v);
+    case "o": case "oracle": case "text": return text.includes(t.v);
+    case "n": case "name": return name.includes(t.v);
+    case "mv": case "cmc": case "mana": { const x = Number(t.v); return !isNaN(x) && cmpNum(Math.round(ci.cmc), t.op === ":" ? "=" : t.op, x); }
+    case "c": case "color": case "id": case "ci": return t.v === "c" ? cols === "c" : [...t.v].every((x) => cols.includes(x));
+    case "is": return t.v === "land" ? ci.land : t.v === "creature" ? type.includes("creature") : rolesOf(n).includes(t.v);
+    case "r": case "role": return rolesOf(n).includes(t.v) || (t.v === "land" && ci.land);
+    default: return name.includes(t.v) || text.includes(t.v) || type.includes(t.v);
+  }
+}
+function passQuery(n) { const ts = parseQuery(devQuery.trim()); return ts.every((t) => matchTerm(n, t) !== t.neg); }
+function searchBox() {
+  const el = h("input", { class: "search", type: "search", placeholder: "Search: t:creature mv<=3 o:draw", value: devQuery,
+    oninput: (e) => { devQuery = e.target.value; clearTimeout(searchBox.t); searchBox.t = setTimeout(() => { render(); const x = document.querySelector(".devbody .search"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 300); } });
+  return el;
+}
+// ---- bracket estimate (Commander Brackets beta rules; intent can't be read from a list) ----
+function bracketOf(list) {
+  const { def, dt } = devDeck();
+  const all = list.concat(def ? def.commanders : []);
+  const set = new Set(all);
+  const gc = [...set].filter((n) => rolesOf(n).includes("gc"));
+  const two = dt.combos.filter((x) => x.pieces.length === 2 && x.pieces.every((p) => set.has(p)));
+  const tutors = all.filter((n) => rolesOf(n).includes("tutor") && !cardInfo(n).land).length;
+  const txt = (n) => (cardInfo(n).text || "").toLowerCase();
+  const extra = [...set].filter((n) => /take an extra turn|takes an extra turn/.test(txt(n)));
+  const mld = [...set].filter((n) => /destroy all lands|destroy each land|each player sacrifices (all|\w+) lands|lands don't untap|exile all lands/.test(txt(n)));
+  let b = 2; const why = [];
+  if (gc.length) { b = 3; why.push(`${gc.length} game changer${gc.length > 1 ? "s" : ""}`); }
+  if (gc.length > 3) b = 4;
+  if (two.length) { b = Math.max(b, 4); why.push(`${two.length} two-card combo${two.length > 1 ? "s" : ""}`); }
+  if (mld.length) { b = 4; why.push("mass land denial"); }
+  if (extra.length > 1) { b = Math.max(b, 3); why.push(`${extra.length} extra-turn cards`); }
+  if (tutors >= 4) { b = Math.max(b, 3); why.push(`${tutors} tutors`); } else if (tutors) why.push(`${tutors} tutor${tutors > 1 ? "s" : ""}`);
+  return { b, why, gc, two, tutors, extra, mld };
+}
+
 function devPanel() {
   needColl();
   const tab = (k, label) => h("button", { class: "devtab" + (devTab === k ? " on" : ""), onclick: () => { devTab = k; render(); } }, label);
@@ -1010,9 +1069,10 @@ function devPanel() {
         h("div", { class: "oddsgrid" }, oddsTable(o, ROLE), oddsTable(o, ROLE2)),
         h("div", { class: "colorfilter" }, [...(devDeck().dt.ci || "") || "C", ...((devDeck().dt.ci || "").length ? ["C"] : [])].map((x) => h("button", { class: "cf" + (devFilter.colors.has(x) ? " on" : ""), "aria-label": "Filter " + x, onclick: () => flip(devFilter.colors, x) }, h("span", { class: "pip " + x }, x))),
           devFilter.tags.size || devFilter.colors.size ? h("button", { class: "cf clear", onclick: () => { devFilter.tags.clear(); devFilter.colors.clear(); render(); } }, "Clear filter") : null),
-        strip("Library", lib.filter(passFilter), (n) => openNameCard(n)),
-        strip("Graveyard", grave.filter(passFilter), (n) => openNameCard(n)),
-        strip("Sideboard", side.filter(passFilter), (n) => openNameCard(n, sideCardButtons(n), whyOf(n)), h("button", { class: "tagadd", "aria-label": "Add to sideboard", onclick: pickIn }, "+"))];
+        searchBox(),
+        strip("Library", lib.filter((n) => passFilter(n) && passQuery(n)), (n) => openNameCard(n)),
+        strip("Graveyard", grave.filter((n) => passFilter(n) && passQuery(n)), (n) => openNameCard(n)),
+        strip("Sideboard", side.filter((n) => passFilter(n) && passQuery(n)), (n) => openNameCard(n, sideCardButtons(n), whyOf(n)), h("button", { class: "tagadd", "aria-label": "Add to sideboard", onclick: pickIn }, "+"))];
     }
   } else if (devTab === "combos") {
     body = combosView();
@@ -1025,7 +1085,7 @@ function devPanel() {
     const table = compare && compare.deck === devDeck().name ? h("table", { class: "cmp" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "Swapped"), h("th", null, "Δ")),
       Object.keys(compare.A).map((k) => {
         const a = compare.A[k], b = compare.B[k], d = b - a;
-        const good = Math.abs(d) < 1e-9 ? "" : (d > 0) !== LOWER_IS_BETTER.has(k) ? "up" : "down";
+        const good = Math.abs(d) < 1e-9 || NEUTRAL.has(k) ? "" : (d > 0) !== LOWER_IS_BETTER.has(k) ? "up" : "down";
         const dTxt = Math.abs(d) < 1e-9 ? "—" : PCT.has(k) ? (d > 0 ? "+" : "") + Math.round(d * 100) + " pts" : (d > 0 ? "+" : "") + (Number.isInteger(d) ? d : d.toFixed(2));
         return h("tr", null, h("td", null, k), h("td", null, fmt(k, a)), h("td", null, fmt(k, b)), h("td", { class: good }, dTxt));
       })) : null;
