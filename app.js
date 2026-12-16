@@ -494,13 +494,28 @@ function mini(c, onclick, extra = {}) {
   if (c.isAttacking) tags.push(h("span", { class: "tag atk" }, "Attacking"));
   if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " dmg"));
   for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
-  return h("button", { class: cls, onclick, style: extra.color ? "--cc:" + extra.color : null },
+  const def = CARDS[c.identity.name];
+  const pic = artOk && def && def.uris && def.uris.normal;
+  return h("button", { class: cls + (pic ? " pic" : ""), onclick, style: extra.color ? "--cc:" + extra.color : null, "aria-label": c.identity.name },
+    pic ? h("img", { src: def.uris.normal, alt: "", loading: "lazy", onerror: (e) => { e.target.closest(".mini").classList.remove("pic"); e.target.remove(); } }) : null,
     h("span", { class: "nm" }, c.identity.name),
     tags.length ? h("span", { class: "tags" }, tags) : null,
     c.power != null ? h("span", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
     makesRow(c));
 }
 
+// Card groups sit in drawers that slide out from their tab and fold back in. Open by default.
+// A drawer is as wide as its cards; when they need more room than the field has, it swipes.
+const drawerShut = new Set();
+const drawerKey = (pid, kind, key) => pid + ":" + kind + ":" + key;
+function toggleDrawer(pid, kind, key) { const k = drawerKey(pid, kind, key); drawerShut.has(k) ? drawerShut.delete(k) : drawerShut.add(k); tray = null; render(); }
+function drawerFace(pid, kind, key, side, cards, open, body) {
+  if (!cards.length) return null;
+  const handle = h("button", { class: "dhandle", "aria-label": open ? "Fold in" : "Slide out", onclick: () => toggleDrawer(pid, kind, key) }, side === "L" ? (open ? "◁" : "▷") : (open ? "▷" : "◁"));
+  if (!open) return handle;
+  const d = h("div", { class: "drawer from" + side, id: `drawer-${pid}-${key}` }, body);
+  return side === "L" ? [d, handle] : [handle, d];
+}
 function half(pid, mirrored) {
   const rows = mirrored ? ["land", "perm", "crea"] : ["crea", "perm", "land"];
   const zones = mirrored ? ["library", "command", "graveyard", "exile"] : ["exile", "graveyard", "command", "library"];
@@ -509,19 +524,30 @@ function half(pid, mirrored) {
   const lrail = h("div", { class: "lrail" }, rows.map((k) => {
     const cards = groupCards(pid, k);
     const live = (mineSide && cards.some(canAct)) || (ci && k === "crea" && cards.some((c) => ci.eligible.has(c.id) || ci.targetable.has(c.id)));
-    return h("button", { class: "zbtn" + (live ? " can" : "") + (trayIs(pid, "group", k) ? " open" : ""), onclick: () => toggleTray(pid, "group", k) }, h("span", { class: "zl" }, GROUPS[k].short), h("b", null, cards.length));
+    const open = !drawerShut.has(drawerKey(pid, "group", k));
+    return h("button", { class: "zbtn" + (live ? " can" : "") + (cards.length && open ? " open" : ""), onclick: () => toggleDrawer(pid, "group", k) }, h("span", { class: "zl" }, GROUPS[k].short), h("b", null, cards.length));
   }));
   const field = h("div", { class: "field" }, rows.map((k) => {
     const cards = groupCards(pid, k);
     if (ci && (k === "crea" || cards.some((c) => ci.members.includes(c.id) || ci.targetable.has(c.id)))) return combatRow(pid, k, cards, ci, mirrored);
-    return h("div", { class: "frow", id: `row-${pid}-${k}` },
-      cards.map((c, i) => mini(c, () => pickTap(c) || openGroup(pid, k, i), pickCls(c))));
+    const open = !drawerShut.has(drawerKey(pid, "group", k)) || cards.some((c) => pickCls(c).cls);
+    return h("div", { class: "lane", id: `row-${pid}-${k}` },
+      drawerFace(pid, "group", k, "L", cards, open, cards.map((c, i) => mini(c, () => pickTap(c) || openGroup(pid, k, i), pickCls(c)))));
+  }));
+  // Graveyard, exile and command zone drawers slide out leftward from their own tabs.
+  const rdrawers = h("div", { class: "rdrawers" }, zones.map((z) => {
+    const cards = z === "library" ? [] : zoneCards(z, pid).filter((c) => c.visibility !== "hidden");
+    const open = !drawerShut.has(drawerKey(pid, "zone", z)) || cards.some((c) => pickCls(c).cls);
+    const shown = z === "graveyard" ? cards.slice().reverse() : cards; // newest first, next to the tab
+    return h("div", { class: "rslot" }, drawerFace(pid, "zone", z, "R", cards, open, shown.map((c) => mini(c, () => pickTap(c) || openCarousel(() => (z === "graveyard" ? zoneCards(z, pid).filter((x) => x.visibility !== "hidden").reverse() : zoneCards(z, pid).filter((x) => x.visibility !== "hidden")), shown.indexOf(c), false), pickCls(c)))));
   }));
   const rrail = h("div", { class: "rrail" }, zones.map((z) => {
     const live = mineSide && zoneActs(z).length > 0;
-    return h("button", { class: "zbtn" + (live ? " can" : "") + (trayIs(pid, "zone", z) ? " open" : ""), onclick: () => toggleTray(pid, "zone", z) }, h("span", { class: "zl" }, ZONES[z]), h("b", null, zoneCount(z, pid)));
+    const has = z !== "library" && zoneCards(z, pid).some((c) => c.visibility !== "hidden");
+    const open = has && !drawerShut.has(drawerKey(pid, "zone", z));
+    return h("button", { class: "zbtn" + (live ? " can" : "") + (open ? " open" : ""), onclick: () => (has ? toggleDrawer(pid, "zone", z) : openZone(z, pid)) }, h("span", { class: "zl" }, ZONES[z]), h("b", null, zoneCount(z, pid)));
   }));
-  return h("div", { class: "half" + (mirrored ? " opp" : " mine") }, lrail, field, rrail, tray && tray.pid === pid ? renderTray() : null);
+  return h("div", { class: "half" + (mirrored ? " opp" : " mine") }, lrail, field, rrail, rdrawers, tray && tray.pid === pid ? renderTray() : null);
 }
 // A tab opens a tray that runs from its own side across the field, stopping short of the other rail.
 const trayIs = (pid, kind, key) => !!tray && tray.pid === pid && tray.kind === kind && tray.key === key;
@@ -1420,7 +1446,7 @@ function render() {
   const hFromRight = hr ? hr.scrollWidth - hr.clientWidth - hr.scrollLeft : 0;
   const rowScroll = {};
   const tr = document.getElementById("trayrow"); const trScroll = tr ? tr.scrollLeft : 0;
-  document.querySelectorAll(".frow").forEach((r) => { rowScroll[r.id] = r.scrollLeft; });
+  document.querySelectorAll(".frow, .drawer").forEach((r) => { rowScroll[r.id] = r.scrollLeft; });
   if (cur && cur.state !== lastState) { lastState = cur.state; watchMill(); }
   if (cur && !cur.over) focusPick();
   const kids = cur ? renderTable() : [renderSetup(null)];
@@ -1431,7 +1457,7 @@ function render() {
   if (t2) t2.scrollTop = scroll;
   const hr2 = document.getElementById("handrow");
   if (hr2) hr2.scrollLeft = hr2.scrollWidth - hr2.clientWidth - hFromRight;
-  document.querySelectorAll(".frow").forEach((r) => { if (r.id in rowScroll) r.scrollLeft = rowScroll[r.id]; });
+  document.querySelectorAll(".frow, .drawer").forEach((r) => { if (r.id in rowScroll) r.scrollLeft = rowScroll[r.id]; });
   const tr2 = document.getElementById("trayrow"); if (tr2) tr2.scrollLeft = tray && tray.fresh ? tr2.scrollWidth : trScroll;
   const car2 = document.getElementById("carousel");
   if (car2) { car2.style.scrollBehavior = "auto"; car2.scrollLeft = sheetIdx * car2.clientWidth; car2.style.scrollBehavior = ""; }
