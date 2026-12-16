@@ -350,9 +350,9 @@ function tile(c, opts = {}) {
     c.power != null ? h("span", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
     makesRow(c));
 }
-function bigCard(c) {
+function bigCard(c, o = {}) {
   const def = CARDS[c.identity.name];
-  const img = artOk && def && def.uris && def.uris.normal
+  const img = !o.noArt && artOk && def && def.uris && def.uris.normal
     ? h("img", { src: def.uris.normal, alt: "", loading: "lazy", onerror: (e) => { artOk = false; e.target.remove(); } }) : null;
   return h("div", { class: "big " + colorClass(c), style: "border-left-color:" + ({ cW: "#e8dfae", cU: "#4f97cf", cB: "#4a4150", cR: "#cf5a3f", cG: "#4c9a5c", cM: "#c9a13a", cL: "#8a7a5c" }[colorClass(c)] || "#b9b2a0") },
     h("div", { class: "nm" }, h("span", null, c.identity.name), h("span", { style: "white-space:nowrap" }, mana(c.effectiveManaCost || c.manaCost))),
@@ -477,14 +477,14 @@ let panelFor = -1;
 function groupCards(pid, key) { return battlefieldOf(pid).filter(GROUPS[key].test); }
 function canAct(c) { return actionsFor(c.id).some((x) => isReal(x) && !cantPay.has(x.cardId + ":" + gv().turn + ":" + gv().step)); }
 
-function mini(c, onclick) {
-  const cls = ["mini", colorClass(c), c.tapped ? "tapped" : "", c.summoningSick && (c.types || []).includes("Creature") ? "sick" : "", canAct(c) ? "can" : ""].join(" ");
+function mini(c, onclick, extra = {}) {
+  const cls = ["mini", colorClass(c), c.tapped ? "tapped" : "", c.summoningSick && (c.types || []).includes("Creature") && !extra.cls ? "sick" : "", canAct(c) ? "can" : "", extra.cls || ""].join(" ");
   const tags = [];
   if (c.tapped) tags.push(h("span", { class: "tag" }, "Tapped"));
   if (c.isAttacking) tags.push(h("span", { class: "tag atk" }, "Attacking"));
   if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " dmg"));
   for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
-  return h("button", { class: cls, onclick },
+  return h("button", { class: cls, onclick, style: extra.color ? "--cc:" + extra.color : null },
     h("span", { class: "nm" }, c.identity.name),
     tags.length ? h("span", { class: "tags" }, tags) : null,
     c.power != null ? h("span", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
@@ -495,13 +495,15 @@ function half(pid, mirrored) {
   const rows = mirrored ? ["land", "perm", "crea"] : ["crea", "perm", "land"];
   const zones = mirrored ? ["library", "command", "graveyard", "exile"] : ["exile", "graveyard", "command", "library"];
   const mineSide = pid === me();
+  const ci = combatInfo();
   const lrail = h("div", { class: "lrail" }, rows.map((k) => {
     const cards = groupCards(pid, k);
-    const live = mineSide && cards.some(canAct);
+    const live = (mineSide && cards.some(canAct)) || (ci && k === "crea" && cards.some((c) => ci.eligible.has(c.id) || ci.targetable.has(c.id)));
     return h("button", { class: "zbtn" + (live ? " can" : "") + (trayIs(pid, "group", k) ? " open" : ""), onclick: () => toggleTray(pid, "group", k) }, h("span", { class: "zl" }, GROUPS[k].short), h("b", null, cards.length));
   }));
   const field = h("div", { class: "field" }, rows.map((k) => {
     const cards = groupCards(pid, k);
+    if (ci && (k === "crea" || cards.some((c) => ci.members.includes(c.id) || ci.targetable.has(c.id)))) return combatRow(pid, k, cards, ci, mirrored);
     return h("div", { class: "frow", id: `row-${pid}-${k}` },
       cards.length ? cards.map((c, i) => mini(c, () => openGroup(pid, k, i))) : h("span", { class: "empty" }, GROUPS[k].label));
   }));
@@ -558,7 +560,7 @@ function renderTable() {
   const pool = (p) => Object.entries(p.manaPool || {}).filter(([, n]) => n > 0).map(([c, n]) => [...Array(Math.min(n, 9))].map(() => h("span", { class: "pip " + c }, c)));
   const oppBar = h("div", { class: "oppbar" },
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Previous opponent", onclick: () => { oppIdx = (oppIdx + opps.length - 1) % opps.length; render(); } }, "‹") : h("span", { class: "nav" }),
-    h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") }, o ? [h("b", { class: "nmx" }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} cards`, pool(o))] : ""),
+    h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") }, o ? [h("b", { class: "nmx", style: (() => { const ci = combatInfo(); const col = ci && ci.color.get(o.id); return col ? `box-shadow:inset 0 -4px 0 ${col};padding:0 4px` : null; })() }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} cards`, pool(o))] : ""),
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Next opponent", onclick: () => { oppIdx = (oppIdx + 1) % opps.length; render(); } }, "›") : h("span", { class: "nav" }),
     h("button", { class: "btn ghost menu", onclick: openMenu, "aria-label": "Menu" }, "☰"));
   const stack = g.stack.length ? stackPane(g) : null;
@@ -647,9 +649,129 @@ function renderPanel() {
   if (!cur.prompt || cur.over) return null;
   const inp = cur.prompt.input;
   if (inp.type === "chooseAction") return null;
-  if (panelFor !== cur.prompt.promptId) { panelFor = cur.prompt.promptId; panelHidden = false; }
+  if (panelFor !== cur.prompt.promptId) { panelFor = cur.prompt.promptId; panelHidden = false; if (inp.type === "chooseAttackers" || inp.type === "chooseBlockers") tray = null; }
+  if (inp.type === "chooseAttackers" || inp.type === "chooseBlockers") return combatBar();
   if (panelHidden) return null;
   return renderDock();
+}
+
+// ---------- combat on the board ----------
+// Attackers: tap a creature, choose Attack, then tap whom it attacks. Blockers: tap your creature,
+// choose Block, then tap the attacker. Each attacker and its target (or blocker and the attacker
+// it blocks) share a colour, and the pair is grouped at the front of the creature row.
+const CMB = ["#ff8a3d", "#b07cff", "#2ec4b6", "#ffd23f", "#ff5fa2", "#8bd450", "#5aa9ff", "#ff6b6b"];
+let combatMemo = null; // colours and labels kept on screen after you declare, until combat ends
+function combatSel() {
+  const p = cur && cur.prompt; if (!p || cur.over) return null;
+  const inp = p.input;
+  if (inp.type === "chooseAttackers") return { kind: "atk", inp, s: ensureSel(() => ({ on: Object.fromEntries(inp.attackers.filter((a) => a.mustAttack).map((a) => [a.attackerId, a.validTargetIds[0]])), pending: null })) };
+  if (inp.type === "chooseBlockers") return { kind: "blk", inp, s: ensureSel(() => ({ by: {}, pending: null })) };
+  return null;
+}
+function targetLabel(inp, id) { const t = (inp.attackTargets || []).find((x) => x.id === id); return (t && t.label) || (playerById(id) || {}).name || nameOf(id); }
+function combatInfo() {
+  const cs = combatSel();
+  const info = { color: new Map(), chip: new Map(), members: [], eligible: new Set(), targetable: new Set(), pending: null, cs };
+  if (cs && cs.kind === "atk") {
+    const { inp, s } = cs;
+    const tcol = (t) => CMB[Math.max(0, (inp.attackTargets || []).findIndex((x) => x.id === t)) % CMB.length];
+    for (const a of inp.attackers) info.eligible.add(a.attackerId);
+    for (const [id, t] of Object.entries(s.on)) { info.color.set(id, tcol(t)); info.color.set(t, tcol(t)); info.chip.set(id, "→ " + targetLabel(inp, t)); info.members.push(id); }
+    if (s.pending) { info.pending = s.pending; const a = inp.attackers.find((x) => x.attackerId === s.pending); for (const t of (a ? a.validTargetIds : [])) info.targetable.add(t); }
+    return info;
+  }
+  if (cs && cs.kind === "blk") {
+    const { inp, s } = cs;
+    inp.attackers.forEach((a, i) => { info.color.set(a.attackerId, CMB[i % CMB.length]); info.chip.set(a.attackerId, "Attacking"); info.members.push(a.attackerId); });
+    for (const b of inp.availableBlockerIds) info.eligible.add(b);
+    for (const [b, at] of Object.entries(s.by)) { info.color.set(b, info.color.get(at)); info.chip.set(b, "Blocks " + nameOf(at)); info.members.push(b); }
+    if (s.pending) { info.pending = s.pending; for (const a of inp.attackers) if (a.validBlockerIds.includes(s.pending)) info.targetable.add(a.attackerId); }
+    return info;
+  }
+  // After declaring: keep the pairs on screen through the rest of combat.
+  const g = gv();
+  if (combatMemo && combatMemo.turn === g.turn && /^combat/.test(g.step)) {
+    const live = new Set(battlefieldOf(me()).concat(...g.players.filter((p) => p.id !== me()).map((p) => battlefieldOf(p.id))).map((c) => c.id));
+    for (const [id, col] of combatMemo.color) if (live.has(id) || /^player-/.test(id)) info.color.set(id, col);
+    for (const [id, t] of combatMemo.chip) if (live.has(id)) info.chip.set(id, t);
+    info.members = combatMemo.members.filter((id) => live.has(id));
+    return info.members.length ? info : null;
+  }
+  return null;
+}
+function rememberCombat(info) { combatMemo = { turn: gv().turn, color: new Map(info.color), chip: new Map(info.chip), members: info.members.slice() }; }
+function combatRow(pid, k, cards, ci, mirrored) {
+  const order = new Map(ci.members.map((id, i) => [id, i]));
+  const list = cards.slice().sort((x, y) => (order.has(x.id) ? order.get(x.id) : 999) - (order.has(y.id) ? order.get(y.id) : 999));
+  const lastMember = list.filter((c) => order.has(c.id)).length - 1;
+  return h("div", { class: "frow cmbrow" + (mirrored ? " down" : ""), id: `row-${pid}-${k}` },
+    list.length ? list.map((c, i) => {
+      const col = ci.color.get(c.id);
+      const cls = [col ? "cmb" : "", ci.pending === c.id ? "sel" : "", (ci.eligible.has(c.id) && !col && !ci.pending) || ci.targetable.has(c.id) ? "can" : ""].join(" ");
+      const chip = ci.chip.get(c.id);
+      return h("div", { class: "cslot" + (i === lastMember ? " last" : "") },
+        h("span", { class: "cchip" + (chip ? "" : " none"), style: col ? "--cc:" + col : null }, chip || ""),
+        mini(c, () => combatTap(c, pid, k, i, ci), { cls, color: col }));
+    }) : h("span", { class: "empty" }, GROUPS[k].label));
+}
+function combatTap(c, pid, k, i, ci) {
+  const cs = ci.cs;
+  if (cs && ci.pending && ci.targetable.has(c.id)) {
+    if (cs.kind === "atk") cs.s.on[ci.pending] = c.id; else cs.s.by[ci.pending] = c.id;
+    cs.s.pending = null; render(); return;
+  }
+  if (cs && ci.eligible.has(c.id) && !ci.pending) return openCombatCard(c);
+  openGroup(pid, k, i);
+}
+// A smaller card view, so the attackers and targets stay in sight above it.
+function openCombatCard(c) {
+  sheetKind = "compact";
+  sheet = () => {
+    const cs = combatSel(); if (!cs) return h("div", { class: "sheet compact" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
+    const { kind, inp, s } = cs;
+    const btns = [];
+    if (kind === "atk") {
+      const a = inp.attackers.find((x) => x.attackerId === c.id);
+      if (c.id in s.on) btns.push(h("button", { class: "btn", disabled: a && a.mustAttack, onclick: () => { delete s.on[c.id]; closeSheet(); } }, a && a.mustAttack ? "Must attack" : "Don't attack"));
+      if (a && (!(c.id in s.on) || a.validTargetIds.length > 1)) btns.push(h("button", { class: "btn gold", onclick: () => {
+        if (a.validTargetIds.length === 1) s.on[c.id] = a.validTargetIds[0]; else s.pending = c.id;
+        closeSheet();
+      } }, c.id in s.on ? "Change target" : "Attack"));
+    } else {
+      if (c.id in s.by) btns.push(h("button", { class: "btn", onclick: () => { delete s.by[c.id]; closeSheet(); } }, "Don't block"));
+      btns.push(h("button", { class: "btn gold", onclick: () => { s.pending = c.id; closeSheet(); } }, c.id in s.by ? "Block another" : "Block"));
+    }
+    btns.push(h("button", { class: "btn", onclick: closeSheet }, "Close"));
+    return h("div", { class: "sheet compact" }, h("div", { class: "row" }, btns), bigCard(c, { noArt: true }));
+  };
+  render();
+}
+function combatBar() {
+  const ci = combatInfo(); const cs = ci && ci.cs; if (!cs) return null;
+  const { kind, inp, s } = cs;
+  const send = (out, note) => { rememberCombat(combatInfo()); answer(out, note); };
+  if (kind === "atk") {
+    const n = Object.keys(s.on).length;
+    if (s.pending) {
+      const a = inp.attackers.find((x) => x.attackerId === s.pending);
+      return h("div", { class: "cbar" }, h("div", { class: "ask" }, "Attack whom with ", h("b", null, nameOf(s.pending)), "?"),
+        h("div", { class: "row wrap" }, (a ? a.validTargetIds : []).map((t, i) => h("button", { class: "btn tgt", style: "--cc:" + CMB[Math.max(0, inp.attackTargets.findIndex((x) => x.id === t)) % CMB.length], onclick: () => { s.on[s.pending] = t; s.pending = null; render(); } }, targetLabel(inp, t))),
+          h("button", { class: "btn", onclick: () => { s.pending = null; render(); } }, "Cancel")));
+    }
+    return h("div", { class: "cbar" }, h("div", { class: "ask" }, inp.attackers.length ? "Attack: tap your creatures" : "Nothing can attack"),
+      h("div", { class: "row" },
+        h("button", { class: "btn gold", disabled: n === 0, onclick: () => send({ type: "declareAttackers", assignments: Object.entries(s.on).map(([attackerId, targetId]) => ({ attackerId, targetId })) }, "attacked with " + Object.keys(s.on).map(nameOf).join(", ")) }, n ? `Attack with ${n}` : "Attack"),
+        inp.attackers.length > 1 ? h("button", { class: "btn", onclick: () => { inp.attackers.forEach((a) => { s.on[a.attackerId] = s.on[a.attackerId] || a.validTargetIds[0]; }); render(); } }, "All") : null,
+        h("button", { class: "btn", disabled: inp.attackers.some((a) => a.mustAttack), onclick: () => send({ type: "declareAttackers", assignments: [] }) }, "No attack")));
+  }
+  const n = Object.keys(s.by).length;
+  if (s.pending) return h("div", { class: "cbar" }, h("div", { class: "ask" }, h("b", null, nameOf(s.pending)), " blocks… tap an attacker"),
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: () => { s.pending = null; render(); } }, "Cancel")));
+  return h("div", { class: "cbar" },
+    inp.error ? h("div", { class: "sub", style: "color:var(--danger)" }, inp.error) : null,
+    h("div", { class: "ask" }, inp.availableBlockerIds.length ? "Block: tap your creatures" : "You have nothing that can block"),
+    h("div", { class: "row" },
+      h("button", { class: "btn gold", onclick: () => send({ type: "declareBlockers", assignments: Object.entries(s.by).map(([blockerId, attackerId]) => ({ blockerId, attackerId })) }, n ? "blocked with " + Object.keys(s.by).map(nameOf).join(", ") : "no blocks") }, n ? `Block with ${n}` : "No blocks")));
 }
 
 // ---------- zones on the right: exile, graveyard, command zone, library ----------
@@ -924,7 +1046,7 @@ function render() {
   document.querySelectorAll(".frow").forEach((r) => { rowScroll[r.id] = r.scrollLeft; });
   if (cur && cur.state !== lastState) { lastState = cur.state; watchMill(); }
   const kids = cur ? renderTable() : [renderSetup(null)];
-  if (sheet) kids.push(h("div", { class: "veil" + (sheetKind === "fly" ? " side" : ""), onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
+  if (sheet) kids.push(h("div", { class: "veil" + (sheetKind === "fly" ? " side" : "") + (sheetKind === "compact" ? " light" : ""), onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
   if (toastMsg) kids.push(h("div", { class: "toast", role: "alert", onclick: () => { toastMsg = null; render(); } }, toastMsg));
   app.replaceChildren(...kids);
   const t2 = document.getElementById("table");
@@ -937,6 +1059,7 @@ function render() {
   if (car2) { car2.style.scrollBehavior = "auto"; car2.scrollLeft = sheetIdx * car2.clientWidth; car2.style.scrollBehavior = ""; }
 }
 
+if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("./sw.js").catch(() => {});
 async function main() {
   app.replaceChildren(h("div", { class: "setup" }, h("h1", null, "Magic fish"), h("p", { class: "muted" }, "Loading your decks…")));
   try {

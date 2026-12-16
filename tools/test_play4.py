@@ -37,6 +37,32 @@ with sync_playwright() as p:
         if ov["bad"] or ov["docW"] > ov["W"]: overflow.append((where, ov["bad"]))
         tabs = pg.inner_text(".tabs")
         if "wins" in tabs or "Game over" in tabs: break
+        cbar = pg.query_selector(".cbar")
+        if cbar:
+            ask = pg.inner_text(".cbar .ask")
+            trail[-1] = where.split("\n")[0] + " | " + ask[:40]
+            if ask.startswith("Attack:"):
+                m = pg.query_selector(".half.mine .cmbrow .mini.can")
+                if m:
+                    m.click(); pg.wait_for_selector(".sheet.compact"); pg.wait_for_timeout(200)
+                    if "atkcard" not in shots: shots.add("atkcard"); pg.screenshot(path=out + "/4a Attack card.png")
+                    pg.click('.sheet.compact button:text-is("Attack")'); pg.wait_for_timeout(200)
+                    t = pg.query_selector(".cbar .btn.tgt")
+                    if t: t.click(); pg.wait_for_timeout(150)
+                    if "atk" not in shots: shots.add("atk"); pg.screenshot(path=out + "/4 Attack panel.png")
+                    continue
+                g = pg.query_selector(".cbar .btn.gold:not([disabled])")
+                (g or pg.query_selector('.cbar button:text-is("No attack")')).click(); continue
+            if ask.startswith("Block:"):
+                m = pg.query_selector(".half.mine .cmbrow .mini.can")
+                if m and "blk" not in shots:
+                    m.click(); pg.wait_for_selector(".sheet.compact"); pg.click('.sheet.compact button:text-is("Block")'); pg.wait_for_timeout(150)
+                    o2 = pg.query_selector(".half.opp .cmbrow .mini.can")
+                    if o2: o2.click(); pg.wait_for_timeout(150)
+                    shots.add("blk"); pg.screenshot(path=out + "/4b Block.png")
+                    continue
+            g = pg.query_selector(".cbar .btn.gold:not([disabled])") or pg.query_selector('.cbar button:text-is("Cancel")') or pg.query_selector('.cbar button:text-is("No attack")')
+            g.click(); continue
         if dock:
             if "mull" not in shots: shots.add("mull"); pg.screenshot(path=out + "/1 Mulligan.png")
             if ask.startswith("Keep"): pg.click('.dock button:text-is("Keep")'); continue
