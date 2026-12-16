@@ -33,6 +33,7 @@ let opts = { fullControl: false };
 let turnOwner = {};   // engine turn number -> active player id, to count each player's own turns
 let stoppedMain = ""; // "seat:turn" once we have stopped in that main phase 1
 let rnd = 1;
+let botLast = null;
 const rand = () => (rnd = (rnd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 const seatOf = (playerId) => Number(String(playerId).split("-")[1]);
 const clean = (x) => JSON.parse(JSON.stringify(x, (k, v) => (typeof v === "bigint" ? Number(v) : v)));
@@ -63,7 +64,7 @@ async function boot() {
 }
 
 function start({ names, decks, life, seed, modes }) {
-  seats = modes; millMemo = null; milledAcc = {};
+  seats = modes; millMemo = null; milledAcc = {}; botNoPay.clear(); botUsed.clear(); botLast = null;
   autoLog = [];
   turnOwner = {};
   stoppedMain = "";
@@ -99,6 +100,102 @@ function cardName(gv, id) {
   return "a card";
 }
 
+// ---------- rule-based opponent ----------
+// A plain, readable strategy: land every turn, biggest affordable spell first, attack when it
+// is safe or lethal, block to survive or trade up, aim removal at the biggest threat.
+const botNoPay = new Set(); // "seat:turn:cardId" the bot could not pay for this turn
+const botUsed = new Set();  // "turn:cardId" abilities already used this turn
+function cardsById(gv) { const m = new Map(); for (const z of gv.zones) for (const c of z.cards) m.set(c.id, Object.assign({ zone: z.zone, ownerId: z.ownerId }, c)); return m; }
+function mv(c) {
+  if (!c) return 0;
+  const syms = String(c.manaCost || "").match(/\{[^}]+\}/g) || [];
+  return syms.reduce((n, s) => n + (/^\{\d+\}$/.test(s) ? Number(s.slice(1, -1)) : /^\{X\}$/.test(s) ? 0 : 1), 0);
+}
+const kw = (c, k) => !!c && ((c.keywords || []).some((x) => new RegExp("^" + k, "i").test(x)) || new RegExp("\\b" + k + "\\b", "i").test(c.text || c.oracleText || ""));
+const isCreature = (c) => !!c && (c.types || []).includes("Creature");
+const pw = (c) => Number(c && c.power) || 0, tf = (c) => Number(c && c.toughness) || 0;
+// How much a permanent matters: what it costs, and what it hits for.
+const worth = (c) => mv(c) + (isCreature(c) ? pw(c) + tf(c) / 2 : 1) + ((c && (c.types || []).includes("Planeswalker")) ? 4 : 0);
+function canBlock(blocker, attacker) {
+  if (!isCreature(blocker) || blocker.tapped) return false;
+  if (kw(attacker, "Flying") && !kw(blocker, "Flying") && !kw(blocker, "Reach")) return false;
+  return true;
+}
+function botAction(inp, gv, seat, who) {
+  const me = "player-" + seat, turn = gv.turn;
+  if (gv.stack.length) return null;               // no tricks: let the stack resolve
+  if (gv.activePlayerId !== me) return null;        // plays at sorcery speed on its own turn
+  if (!/^main/.test(gv.step)) return null;
+  const all = cardsById(gv);
+  const live = inp.actions.filter((a) => (a.type === "cast" || (a.type === "activateAbility" && !a.isManaAbility)) && !botNoPay.has(seat + ":" + turn + ":" + a.cardId));
+  const land = live.find((a) => a.type === "cast" && /^Play /.test(a.label || ""));
+  if (land) return land;
+  const spells = live.filter((a) => a.type === "cast" && !/^Play /.test(a.label || ""));
+  // Creatures after combat would be better, but a simple bot plays them first so they can attack sooner.
+  spells.sort((x, y) => mv(all.get(y.cardId)) - mv(all.get(x.cardId)) || (isCreature(all.get(y.cardId)) - isCreature(all.get(x.cardId))));
+  if (spells.length) return spells[0];
+  // Activated abilities: once per card per turn, never ones that sacrifice or cost life.
+  const abil = live.find((a) => a.type === "activateAbility" && !botUsed.has(turn + ":" + a.cardId + ":" + a.description) && !/sacrifice|pay \d+ life|exile .* from your graveyard/i.test(a.description || ""));
+  if (abil) { botUsed.add(turn + ":" + abil.cardId + ":" + abil.description); return abil; }
+  return null;
+}
+function botAttack(inp, gv, seat) {
+  const all = cardsById(gv), me = "player-" + seat;
+  const foes = gv.players.filter((p) => p.id !== me && !(p.status && /lost|out/i.test(p.status)));
+  // Go after the opponent with the lowest life.
+  const target = foes.slice().sort((a, b) => a.life - b.life)[0];
+  const blockersOf = (pid) => [...all.values()].filter((c) => c.zone === "battlefield" && c.controllerId === pid && isCreature(c) && !c.tapped);
+  const atk = inp.attackers.map((x) => ({ x, c: all.get(x.attackerId) }));
+  const total = atk.reduce((n, a) => n + pw(a.c), 0);
+  const chosen = [];
+  for (const a of atk) {
+    const tid = target && a.x.validTargetIds.includes(target.id) ? target.id : a.x.validTargetIds.find((id) => /^player-/.test(id)) || a.x.validTargetIds[0];
+    if (!tid) continue;
+    const def = blockersOf(tid).filter((b) => canBlock(b, a.c));
+    const lethal = target && tid === target.id && total >= target.life && blockersOf(tid).length === 0;
+    // Safe: nothing that can block it would kill it, or anything that kills it dies too and is worth more.
+    const safe = def.every((b) => pw(b) < tf(a.c) || (pw(a.c) >= tf(b) && worth(b) >= worth(a.c)));
+    if (a.x.mustAttack || lethal || safe) chosen.push({ attackerId: a.x.attackerId, targetId: tid });
+  }
+  return chosen;
+}
+function botBlock(inp, gv, seat) {
+  const all = cardsById(gv), me = gv.players.find((p) => p.id === "player-" + seat) || { life: 40 };
+  const incoming = inp.attackers.map((x) => ({ x, c: all.get(x.attackerId) })).sort((a, b) => pw(b.c) - pw(a.c));
+  let dmg = incoming.reduce((n, a) => n + pw(a.c), 0);
+  const used = new Set(), out = [];
+  for (const a of incoming) {
+    const options = a.x.validBlockerIds.filter((id) => !used.has(id)).map((id) => all.get(id)).filter(Boolean);
+    if (!options.length) continue;
+    // Best: a blocker that survives (and kills it if possible). Next: a trade that is worth it.
+    const survive = options.filter((b) => tf(b) > pw(a.c)).sort((x, y) => (pw(y) >= tf(a.c)) - (pw(x) >= tf(a.c)) || worth(x) - worth(y))[0];
+    const trade = options.filter((b) => pw(b) >= tf(a.c) && worth(b) <= worth(a.c)).sort((x, y) => worth(x) - worth(y))[0];
+    // Chump with the least valuable creature only when this damage would kill us.
+    const chump = dmg >= me.life ? options.slice().sort((x, y) => worth(x) - worth(y))[0] : null;
+    const b = survive || trade || chump;
+    if (b) { used.add(b.id); out.push({ blockerId: b.id, attackerId: a.x.attackerId }); dmg -= pw(a.c); }
+  }
+  return out;
+}
+const HARM = /destroy|exile|damage|counter target|-\d+\/-\d+|gets -|return target .*(owner|hand)|tap target|sacrifice|fights?|loses? .*life/i;
+function botTargets(inp, gv, seat) {
+  const all = cardsById(gv), me = "player-" + seat;
+  const pres = inp.presentation || {};
+  const hostile = inp.hostile === true || HARM.test((pres.description || "") + " " + (pres.title || ""));
+  const k = Math.max(inp.minTargets, Math.min(inp.maxTargets, 1));
+  const score = (t) => {
+    if (t.kind === "player") { const p = gv.players.find((x) => x.id === t.id) || {}; const mine = t.id === me; return (hostile ? !mine : mine) ? 50 - (p.life || 0) / 4 : -100; }
+    const c = all.get(t.id); if (!c) return -50;
+    const mine = c.controllerId === me;
+    return (hostile ? !mine : mine) ? 10 + worth(c) : -10 - worth(c);
+  };
+  const ranked = inp.candidates.slice().sort((a, b) => score(b) - score(a));
+  const chosen = ranked.slice(0, k);
+  // Never fire a harmful effect at our own things unless forced to pick something.
+  if (chosen.length && score(chosen[0]) < 0 && inp.cancellable && inp.minTargets > 0) return null;
+  return chosen;
+}
+
 // Answers for seats nobody is piloting. "passive" never does anything it can avoid;
 // "bot" plays lands and spells at random and attacks. Neither is a real opponent.
 function autoAnswer(inp, gv, seat, mode, repeatedPay) {
@@ -109,42 +206,37 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
     case "mulliganPutBack": return { type: "mulliganPutBackDecision", cardIds: inp.handCardIds.slice(0, inp.count) };
     case "chooseAction": {
       if (bot) {
-        const acts = inp.actions.filter((a) => a.type === "cast" || (a.type === "activateAbility" && !a.isManaAbility));
-        if (acts.length && rand() < 0.8) {
-          const lands = acts.filter((a) => a.type === "cast" && /^Play /.test(a.label || ""));
-          const a = lands[0] || acts[Math.floor(rand() * acts.length)];
+        const a = botAction(inp, gv, seat, who);
+        if (a) {
+          botLast = { seat, turn: gv.turn, cardId: a.cardId };
           autoLog.push(`Turn ${playerTurn(gv)[gv.activePlayerId] || 1}: ${who} — ${a.label || cardName(gv, a.cardId) + ": " + (a.description || "ability")}`);
           return { type: "act", actionId: a.id };
         }
       }
       return { type: "pass", exhaustStack: false };
     }
-    case "payManaCost": return repeatedPay ? { type: "cancel" } : { type: "pay", auto: true };
+    case "payManaCost":
+      if (repeatedPay) { if (bot && botLast) botNoPay.add(botLast.seat + ":" + botLast.turn + ":" + botLast.cardId); return { type: "cancel" }; }
+      return { type: "pay", auto: true };
     case "chooseAttackers": {
-      const a = bot ? inp.attackers.filter(() => rand() < 0.7) : inp.attackers.filter((x) => x.mustAttack);
-      if (a.length) autoLog.push(`Turn ${playerTurn(gv)[gv.activePlayerId] || 1}: ${who} attacks with ${a.map((x) => cardName(gv, x.attackerId)).join(", ")}`);
-      return { type: "declareAttackers", assignments: a.map((x) => ({ attackerId: x.attackerId, targetId: x.validTargetIds[Math.floor(rand() * x.validTargetIds.length)] })) };
+      const asg = bot ? botAttack(inp, gv, seat) : inp.attackers.filter((x) => x.mustAttack).map((x) => ({ attackerId: x.attackerId, targetId: x.validTargetIds[0] }));
+      if (asg.length) autoLog.push(`Turn ${playerTurn(gv)[gv.activePlayerId] || 1}: ${who} attacks with ${asg.map((x) => cardName(gv, x.attackerId)).join(", ")}`);
+      return { type: "declareAttackers", assignments: asg };
     }
     case "chooseBlockers": {
-      const out = [];
-      if (bot) {
-        const used = new Set();
-        for (const at of inp.attackers) {
-          const b = at.validBlockerIds.find((id) => !used.has(id));
-          if (b && rand() < 0.4) { used.add(b); out.push({ blockerId: b, attackerId: at.attackerId }); }
-        }
-      }
-      return { type: "declareBlockers", assignments: out };
+      return { type: "declareBlockers", assignments: bot ? botBlock(inp, gv, seat) : [] };
     }
     case "chooseBoardTargets": {
       const k = Math.max(inp.minTargets, bot ? Math.min(inp.maxTargets, 1) : 0);
       if (inp.candidates.length < k && inp.cancellable) return { type: "cancel" };
-      const pool = inp.candidates.slice();
-      const chosen = [];
-      while (chosen.length < k && pool.length) chosen.push(pool.splice(Math.floor(rand() * pool.length), 1)[0]);
-      return { type: "boardTargets", chosen };
+      if (bot) {
+        const chosen = botTargets(inp, gv, seat);
+        if (!chosen) return { type: "cancel" };
+        return { type: "boardTargets", chosen };
+      }
+      return { type: "boardTargets", chosen: inp.candidates.slice(0, k) };
     }
-    case "chooseBoolean": return { type: "decision", value: bot ? rand() < 0.5 : false };
+    case "chooseBoolean": return { type: "decision", value: bot };
     case "chooseFromSelection": {
       const n = Math.max(inp.minTotal, bot ? Math.min(1, inp.maxTotal) : 0);
       return { type: "selectionDecision", chosenIndices: [...Array(Math.min(n, inp.options.length)).keys()] };

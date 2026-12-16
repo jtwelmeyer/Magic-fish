@@ -81,6 +81,10 @@ with sync_playwright() as p:
             m = pg.query_selector(".half.mine .mini")
             m.click(); pg.wait_for_selector(".carousel"); pg.wait_for_timeout(300); pg.screenshot(path=out + "/5 Battlefield card.png")
             pg.click('.sheet button:text-is("Close")')
+        sb = pg.query_selector(".stackbox .btn.gold")
+        if sb:
+            if "stack" not in shots: shots.add("stack"); pg.screenshot(path=out + "/7 Stack.png")
+            sb.click(); continue
         pg.query_selector_all(".tabs .btn")[0].click()
     try: busy(pg)
     except Exception: pass

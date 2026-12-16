@@ -116,7 +116,7 @@ function renderSetup(progress) {
           DECKS.map((d) => h("option", { value: d.name, selected: d.name === s.deck }, deckLabel(d))))),
       h("label", { for: "mode" + i }, "Who plays it",
         h("select", { id: "mode" + i, onchange: (e) => { s.mode = e.target.value; saveSetup(); } },
-          [["human", "You"], ["bot", "Bot (random plays)"], ["passive", "Idle"]]
+          [["human", "You"], ["bot", "Bot"], ["passive", "Idle"]]
             .map(([v, t]) => h("option", { value: v, selected: v === s.mode }, t)))),
       seats.length > 1 ? h("button", { class: "btn ghost", onclick: () => { seats.splice(i, 1); saveSetup(); render(); } }, "Remove this seat") : null)),
     h("div", { class: "row" },
@@ -561,8 +561,7 @@ function renderTable() {
     h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") }, o ? [h("b", { class: "nmx" }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} cards`, pool(o))] : ""),
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Next opponent", onclick: () => { oppIdx = (oppIdx + 1) % opps.length; render(); } }, "›") : h("span", { class: "nav" }),
     h("button", { class: "btn ghost menu", onclick: openMenu, "aria-label": "Menu" }, "☰"));
-  const stack = g.stack.length ? h("div", { class: "stackbox" }, h("div", { class: "muted", style: "font-size:12.5px" }, "Stack · top resolves first"),
-    g.stack.slice().reverse().map((s) => h("div", { class: "stackitem" }, h("b", null, s.identity.name), " · ", (playerById(s.controllerId) || {}).name || ""))) : null;
+  const stack = g.stack.length ? stackPane(g) : null;
   const stage = h("div", { class: "stage" },
     o ? half(o.id, true) : null,
     h("div", { class: "divider" }),
@@ -590,6 +589,22 @@ function openHandPanel() {
 }
 
 // One row of short buttons: what you can do when nothing needs choosing.
+// Spells and abilities waiting to resolve. They are not on the battlefield yet. The pane sits
+// over the opponent's half so your own board stays visible, and holds its own Resolve button.
+function stackPane(g) {
+  const items = g.stack.slice().reverse();
+  const mineToAnswer = cur.prompt && cur.prompt.input.type === "chooseAction";
+  const canRespond = mineToAnswer && cur.prompt.input.actions.some((a) => isReal(a) && !cantPay.has(a.cardId + ":" + g.turn + ":" + g.step));
+  const who = (s) => (playerById(s.controllerId) || {}).name || "";
+  const top = items[0];
+  return h("div", { class: "stackbox" + (top && top.controllerId === me() ? " mineTop" : "") },
+    h("div", { class: "sthead" }, h("b", null, "Stack"), items.length > 1 ? h("span", { class: "muted" }, " · top resolves first") : null),
+    items.map((s, i) => h("button", { class: "stackitem" + (i === 0 ? " top" : ""), onclick: () => openCard(s) },
+      h("span", { class: "muted" }, who(s) + (s.kind === "ability" || s.isAbility ? " · ability of" : " · casting")), h("b", null, s.identity ? s.identity.name : "Ability"))),
+    mineToAnswer ? h("div", { class: "row" },
+      h("button", { class: "btn gold", style: "flex:1", onclick: () => answer({ type: "pass", exhaustStack: false }) }, items.length > 1 ? "Resolve top" : "Let it resolve"),
+      canRespond ? h("button", { class: "btn", onclick: openHandPanel }, "Respond…") : null) : null);
+}
 function renderTabs() {
   const g = gv();
   const myself = playerById(me()) || {};
@@ -613,7 +628,7 @@ function renderTabs() {
   const anything = inp.actions.some((a) => isReal(a) && !cantPay.has(a.cardId + ":" + g.turn + ":" + g.step));
   const passLabel = stack ? "Resolve" : !myTurn ? "Pass" : g.step === "main1" ? "Combat" : g.step === "main2" ? "End turn" : "Pass";
   return h("div", { class: cls }, where,
-    h("button", { class: "btn" + (anything ? "" : " gold"), onclick: () => answer({ type: "pass", exhaustStack: false }) }, passLabel),
+    stack ? null : h("button", { class: "btn" + (anything ? "" : " gold"), onclick: () => answer({ type: "pass", exhaustStack: false }) }, passLabel),
     myTurn && !stack && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "cleanup", throughCombat: true } }) }, "End turn") : null,
     manaActs.length || undo.length ? h("button", { class: "btn ghost", onclick: () => openMana(manaActs, undo) }, "Mana") : null);
 }
