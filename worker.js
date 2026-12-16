@@ -164,9 +164,11 @@ function advance() {
         // Always stop at the start of your own first main phase, so you see every draw.
         const firstMain = !gv.stack.length && gv.activePlayerId === mine && gv.step === "main1" && stoppedMain !== seat + ":" + gv.turn;
         if (firstMain) stoppedMain = seat + ":" + gv.turn;
+        // Your own main phases always wait for you: the turn moves on only when you press
+        // Combat or End turn, never because nothing in hand is castable right now.
         const quiet = firstMain ? false : gv.stack.length
           ? real.length === 0 || gv.stack.every((s) => s.controllerId === mine)
-          : !(main && real.length > 0);
+          : !main;
         if (quiet && !floating) {
           game.manabrewRespond(seat, view.prompt.promptId, { type: "chooseAction", output: { type: "pass", exhaustStack: false } });
           continue;
