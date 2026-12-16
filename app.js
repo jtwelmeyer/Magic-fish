@@ -68,6 +68,7 @@ let payTried = null;     // "cardId:turn" we already tried to auto-pay
 let cantPay = new Set(); // "cardId:turn:step" the engine could not pay for
 let log = [];
 let sheet = null;        // function that renders the open sheet, or null
+let sheetKind = "sheet"; // "sheet" rises from the bottom, "fly" slides in from the right
 let toastMsg = null;
 let artOk = true;
 let setup = loadSetup();
@@ -78,6 +79,7 @@ let sheetOrder = null;   // hand card ids, frozen while the large view is open
 let votedNow = {};       // card id -> "up"|"down" for this turn, so a second tap undoes
 let votes = loadVotes(); // deck -> card -> { up, down, waiting }
 let deckOf = [];         // deck name for each seat
+let saved = null;        // { start, fullControl, events } of the game in progress, kept across reloads
 let fullControl = false;
 
 function loadSetup() {
@@ -86,6 +88,14 @@ function loadSetup() {
 }
 function loadVotes() { try { return JSON.parse(localStorage.getItem("magicfish.votes") || "{}") || {}; } catch (e) { return {}; } }
 function saveVotes() { try { localStorage.setItem("magicfish.votes", JSON.stringify(votes)); } catch (e) {} }
+function saveGame() {
+  try {
+    if (!saved) { localStorage.removeItem("magicfish.game"); return; }
+    localStorage.setItem("magicfish.game", JSON.stringify({ ...saved, plans, log: log.slice(-200), votedNow }));
+  } catch (e) {}
+}
+function loadGame() { try { return JSON.parse(localStorage.getItem("magicfish.game") || "null"); } catch (e) { return null; } }
+function endGame() { cur = null; sheet = null; saved = null; saveGame(); render(); }
 function saveSetup() { try { localStorage.setItem("magicfish.setup", JSON.stringify(setup)); } catch (e) {} }
 function toast(msg) { toastMsg = msg; render(); setTimeout(() => { if (toastMsg === msg) { toastMsg = null; render(); } }, 7000); }
 
@@ -96,6 +106,7 @@ function renderSetup(progress) {
   const solo = seats.length === 1;
   return h("div", { class: "setup" },
     h("h1", null, "Magic fish"),
+    progress ? h("div", { class: "seat" }, h("div", null, progress.text), h("div", { class: "bar" }, h("i", { style: `width:${Math.round((progress.value || 0) * 100)}%` }))) : null,
     seats.map((s, i) => h("div", { class: "seat" },
       h("h3", null, "Seat " + (i + 1)),
       h("label", { for: "deck" + i }, "Deck",
@@ -108,9 +119,7 @@ function renderSetup(progress) {
       seats.length > 1 ? h("button", { class: "btn ghost", onclick: () => { seats.splice(i, 1); saveSetup(); render(); } }, "Remove this seat") : null)),
     h("div", { class: "row" },
       seats.length < 4 ? h("button", { class: "btn", onclick: () => { seats.push({ deck: DECKS[seats.length % DECKS.length].name, mode: "human" }); saveSetup(); render(); } }, "Add a seat") : null),
-    progress
-      ? h("div", { class: "seat" }, h("div", null, progress.text), h("div", { class: "bar" }, h("i", { style: `width:${Math.round((progress.value || 0) * 100)}%` })))
-      : h("button", { class: "btn gold", onclick: startGame }, solo ? "Deal a goldfish game" : "Deal the game"));
+    progress ? null : h("button", { class: "btn gold", onclick: startGame }, solo ? "Deal a goldfish game" : "Deal the game"));
 }
 
 function buildDeck(def, name) {
@@ -143,7 +152,9 @@ async function startGame() {
     plans = {}; votedNow = {}; sheetIdx = 0;
     await call("options", { fullControl });
     cur = await call("start", { names, decks: chosen.map((c, i) => buildDeck(c.def, names[i])), life: 40, seed, modes: chosen.map((c) => c.mode) });
+    saved = { start: { names, deckNames: deckOf, life: 40, seed, modes }, fullControl, events: [] };
     takeLog();
+    saveGame();
   } catch (e) {
     cur = null; toastMsg = String(e.message || e);
   }
@@ -151,6 +162,30 @@ async function startGame() {
   render();
 }
 function takeLog() { if (cur && cur.log && cur.log.length) log.push(...cur.log); }
+
+async function resumeGame(g) {
+  let prog = { text: "Resuming your game…", value: 0 };
+  const show = () => app.replaceChildren(renderSetup(prog));
+  onProgress = (m) => { prog = { text: "Resuming your game…", value: m.stage === "download" ? m.value : 1 }; show(); };
+  show();
+  try {
+    await call("boot");
+    const st = g.start;
+    const defs = st.deckNames.map((n) => DECKS.find((d) => d.name === n));
+    if (defs.some((d) => !d)) throw new Error("A deck in the saved game no longer exists.");
+    modes = st.modes; deckOf = st.deckNames; fullControl = !!g.fullControl;
+    const res = await call("replay", { start: { names: st.names, decks: defs.map((d, i) => buildDeck(d, st.names[i])), life: st.life, seed: st.seed, modes: st.modes }, fullControl: g.fullControl, events: g.events });
+    for (const ev of g.events) if (ev.opt) fullControl = !!ev.opt.fullControl;
+    cur = res; saved = { start: st, fullControl: g.fullControl, events: g.events.slice(0, res.replayed) };
+    plans = g.plans || {}; log = g.log || []; votedNow = g.votedNow || {}; sheetIdx = 0;
+    if (res.diverged) toastMsg = "The saved game could only be partly restored.";
+    saveGame();
+  } catch (e) {
+    cur = null; saved = null; saveGame(); toastMsg = "Could not resume the saved game: " + String(e.message || e);
+  }
+  onProgress = null;
+  render();
+}
 
 // ---------- answering prompts ----------
 async function answer(output, note) {
@@ -160,7 +195,9 @@ async function answer(output, note) {
   try {
     if (note) log.push(`Turn ${turnsOf(gv().activePlayerId) || 1}: ${playerName(cur.seat)} — ${note}`);
     cur = await call("respond", { seat: cur.seat, promptId: p.promptId, type: p.input.type, output });
+    if (saved) saved.events.push({ type: p.input.type, output });
     takeLog();
+    saveGame();
   } catch (e) {
     toastMsg = "The engine refused that: " + String(e.message || e);
     try { cur = await call("refresh"); } catch (e2) {}
@@ -271,6 +308,24 @@ function planBar(c) {
     opts.map(([label, t]) => h("button", { class: "btn" + ((plans[c.id] ?? null) === t ? " on" : ""), onclick: () => { if (t == null) delete plans[c.id]; else plans[c.id] = t; render(); } }, label)));
 }
 
+// Colors of mana a land can make, from its rules text and basic land types.
+function makes(c) {
+  const out = new Set();
+  const BASIC = { Plains: "W", Island: "U", Swamp: "B", Mountain: "R", Forest: "G" };
+  for (const s of c.subtypes || []) if (BASIC[s]) out.add(BASIC[s]);
+  for (const line of String(c.text || "").split("\n")) {
+    if (!/\badd\b/i.test(line)) continue;
+    if (/any color|any one color|of any type/i.test(line)) ["W", "U", "B", "R", "G"].forEach((x) => out.add(x));
+    for (const m of line.matchAll(/\{([WUBRGC])\}/g)) out.add(m[1]);
+  }
+  return ["W", "U", "B", "R", "G", "C"].filter((x) => out.has(x));
+}
+function makesRow(c) {
+  if (!isLand(c)) return null;
+  const m = makes(c); if (!m.length) return null;
+  return h("span", { class: "makes", "aria-label": "Makes " + m.join(" ") }, m.map((x) => h("span", { class: "mk " + x }, x)));
+}
+
 // ---------- card drawing ----------
 function tile(c, opts = {}) {
   if (c.visibility === "hidden") return h("div", { class: "hidden-count" }, "Hidden card");
@@ -290,7 +345,8 @@ function tile(c, opts = {}) {
     opts.hand ? h("span", { class: "ty" }, mana(c.effectiveManaCost || c.manaCost), c.manaCost ? " " : "", (c.types || []).join(" ")) : null,
     opts.full && c.text ? h("span", { class: "tx" }, mana(c.text)) : null,
     tags.length ? h("span", { class: "tags" }, tags) : null,
-    c.power != null ? h("span", { class: "pt" }, `${c.power}/${c.toughness}`) : null);
+    c.power != null ? h("span", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
+    makesRow(c));
 }
 function bigCard(c) {
   const def = CARDS[c.identity.name];
@@ -301,6 +357,7 @@ function bigCard(c) {
     h("div", { class: "ty" }, typeLine(c)),
     c.text ? h("div", { class: "tx" }, mana(c.text)) : null,
     c.power != null ? h("div", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
+    makesRow(c),
     img);
 }
 function cardActions(c) {
@@ -308,12 +365,14 @@ function cardActions(c) {
   return acts.length ? h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => answer({ type: "act", actionId: a.id }, actionLabel(a)) }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null))) : null;
 }
 function openCard(c) {
+  sheetKind = "sheet";
   sheet = () => h("div", { class: "sheet" }, bigCard(c), cardActions(c), voteBar(c),
     h("button", { class: "btn", onclick: closeSheet }, "Close"));
   render();
 }
 // Hand cards open in a sideways carousel: swipe to the next card.
 function openHand(i) {
+  sheetKind = "sheet";
   sheetIdx = i;
   sheetOrder = sortedHand().map((c) => c.id);
   sheet = () => {
@@ -341,28 +400,31 @@ function slide(d) {
   el.scrollTo({ left: sheetIdx * el.clientWidth, behavior: "smooth" });
 }
 function openList(title, cards) {
+  sheetKind = "sheet";
   sheet = () => h("div", { class: "sheet" }, h("h2", null, title),
     cards.length ? h("div", { class: "grid hand" }, cards.map((c) => tile(c, { full: true }))) : h("div", { class: "muted" }, "Empty."),
     h("button", { class: "btn", onclick: closeSheet }, "Close"));
   render();
 }
 function openLog() {
+  sheetKind = "sheet";
   sheet = () => h("div", { class: "sheet" }, h("h2", null, "Game log"),
     log.length ? h("div", { class: "list" }, log.slice(-80).reverse().map((l) => h("div", { class: "stackitem" }, l))) : h("div", { class: "muted" }, "Nothing has happened yet."),
     h("button", { class: "btn", onclick: closeSheet }, "Close"));
   render();
 }
 function openMenu() {
+  sheetKind = "sheet";
   sheet = () => h("div", { class: "sheet" }, h("h2", null, "Menu"),
     h("button", { class: "btn", onclick: openLog }, "Game log"),
-    h("button", { class: "btn" + (fullControl ? " on" : ""), onclick: async () => { fullControl = !fullControl; try { await call("options", { fullControl }); } catch (e) {} render(); } },
+    h("button", { class: "btn" + (fullControl ? " on" : ""), onclick: async () => { fullControl = !fullControl; try { await call("options", { fullControl }); if (saved) { saved.events.push({ opt: { fullControl } }); saveGame(); } } catch (e) {} render(); } },
       fullControl ? "Stop at every step: on" : "Stop at every step: off"),
     h("button", { class: "btn", onclick: exportVotes }, "Copy card votes"),
-    h("button", { class: "btn danger", onclick: () => { cur = null; sheet = null; render(); } }, "Leave this game"),
+    h("button", { class: "btn danger", onclick: endGame }, "Leave this game"),
     h("button", { class: "btn", onclick: closeSheet }, "Close"));
   render();
 }
-function closeSheet() { sheet = null; sheetOrder = null; render(); }
+function closeSheet() { sheet = null; sheetOrder = null; sheetKind = "sheet"; render(); }
 
 // ---------- table ----------
 function renderTable() {
@@ -403,21 +465,46 @@ function renderTable() {
     h("div", { class: "grid" }, others.map((c) => tile(c)))));
   if (lands.length) sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your lands"), h("span", null, `${lands.filter((c) => !c.tapped).length} of ${lands.length} untapped`)),
     h("div", { class: "grid" }, lands.map((c) => tile(c)))));
-  const cmd = zoneCards("command", mine).filter((c) => c.visibility !== "hidden");
-  const gy = zoneCards("graveyard", mine).filter((c) => c.visibility !== "hidden");
-  const ex = zoneCards("exile", mine).filter((c) => c.visibility !== "hidden");
-  sections.push(h("div", { class: "zone" }, cmd.length ? [h("h3", null, "Command zone"),
-    h("div", { class: "grid hand" }, cmd.map((c) => tile(c, { full: true })))] : null,
-    h("div", { class: "row", style: "margin-top:8px" },
-      h("button", { class: "btn ghost", onclick: () => openList("Your graveyard", gy) }, `Graveyard (${zoneCount("graveyard", mine)})`),
-      h("button", { class: "btn ghost", onclick: () => openList("Your exile", ex) }, `Exile (${zoneCount("exile", mine)})`),
-      h("button", { class: "btn ghost", disabled: true }, `Library (${zoneCount("library", mine)})`))));
   const hand = sortedHand();
   const strip = h("div", { class: "handstrip" },
     h("div", { class: "handlabel" }, `Your hand · ${hand.length}`),
     hand.length ? h("div", { class: "handrow", id: "handrow" }, hand.map((c, i) => tile(c, { hand: true, onclick: () => openHand(i) }))) : null);
 
-  return [top, h("div", { class: "table", id: "table" }, sections), strip, renderDock()];
+  const rail = h("div", { class: "rail" },
+    zoneButton("exile", "Exile"),
+    h("div", { class: "gap" }),
+    zoneButton("graveyard", "Graveyard"),
+    h("div", { class: "gap" }),
+    zoneButton("command", "Command"),
+    zoneButton("library", "Library"));
+  return [top, h("div", { class: "middle" }, h("div", { class: "table", id: "table" }, sections), rail), renderDock(), strip];
+}
+
+// ---------- zones on the right: exile, graveyard, command zone, library ----------
+function zoneActs(zone) {
+  const p = cur.prompt; if (!p || p.input.type !== "chooseAction") return [];
+  const ids = new Set(zoneCards(zone, me()).map((c) => c.id));
+  return p.input.actions.filter((a) => isReal(a) && ids.has(a.cardId));
+}
+function zoneButton(zone, label) {
+  const n = zoneCount(zone, me());
+  const live = zoneActs(zone).length > 0;
+  return h("button", { class: "zbtn" + (live ? " can" : ""), onclick: () => openZone(zone, label) },
+    h("span", { class: "zl" }, label), h("b", null, n));
+}
+function openZone(zone, label) {
+  sheet = () => {
+    const cards = zoneCards(zone, me()).filter((c) => c.visibility !== "hidden");
+    const hidden = zoneCount(zone, me()) - cards.length;
+    const list = zone === "graveyard" ? cards.slice().reverse() : cards;
+    return h("div", { class: "fly" },
+      h("div", { class: "line" }, h("h2", null, `${label} · ${zoneCount(zone, me())}`), h("button", { class: "btn", onclick: closeSheet }, "Close")),
+      list.length ? h("div", { class: "list" }, list.map((c) => h("div", { class: "list" }, tile(c, { full: true }), cardActions(c)))) : null,
+      hidden > 0 ? h("div", { class: "muted" }, zone === "library" ? `${hidden} cards, face down.` : `${hidden} face-down cards.`) : null,
+      !list.length && !hidden ? h("div", { class: "muted" }, "Empty.") : null);
+  };
+  sheetKind = "fly";
+  render();
 }
 
 // ---------- the decision dock ----------
@@ -444,7 +531,7 @@ function renderDock() {
   if (cur.over) {
     const w = playerById(gv().winnerId);
     return h("div", { class: cls }, h("div", { class: "ask" }, w ? `${w.name} wins.` : "The game is over."),
-      h("div", { class: "row" }, h("button", { class: "btn gold", onclick: () => { cur = null; render(); } }, "Set up another game"), h("button", { class: "btn", onclick: openLog }, "Game log")));
+      h("div", { class: "row" }, h("button", { class: "btn gold", onclick: endGame }, "Set up another game"), h("button", { class: "btn", onclick: openLog }, "Game log")));
   }
   if (!cur.prompt) return h("div", { class: cls }, h("div", { class: "ask" }, "Waiting for the engine…"));
   const inp = cur.prompt.input;
@@ -651,7 +738,7 @@ function renderDock() {
         h("button", { class: "btn gold", onclick: () => answer({ type: "diceRolledAcknowledged" }) }, "OK"));
   }
   return D(h("div", { class: "ask" }, "The engine asked for something this app cannot show yet"), h("div", { class: "sub" }, inp.type),
-    h("button", { class: "btn danger", onclick: () => { cur = null; render(); } }, "Leave this game"));
+    h("button", { class: "btn danger", onclick: endGame }, "Leave this game"));
 }
 
 // ---------- render ----------
@@ -662,7 +749,7 @@ function render() {
   const hFromRight = hr ? hr.scrollWidth - hr.clientWidth - hr.scrollLeft : 0;
   const car = document.getElementById("carousel");
   const kids = cur ? renderTable() : [renderSetup(null)];
-  if (sheet) kids.push(h("div", { class: "veil", onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
+  if (sheet) kids.push(h("div", { class: "veil" + (sheetKind === "fly" ? " side" : ""), onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
   if (toastMsg) kids.push(h("div", { class: "toast", role: "alert", onclick: () => { toastMsg = null; render(); } }, toastMsg));
   app.replaceChildren(...kids);
   const t2 = document.getElementById("table");
@@ -682,6 +769,7 @@ async function main() {
   } catch (e) {
     toastMsg = "Could not load the deck data: " + e.message;
   }
-  render();
+  const g = loadGame();
+  if (g && g.start && DECKS.length) await resumeGame(g); else render();
 }
 main();

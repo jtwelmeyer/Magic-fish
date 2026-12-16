@@ -189,6 +189,22 @@ function advance() {
   throw new Error("The automatic seats took too many steps without reaching your turn.");
 }
 
+// Rebuild a game after a page reload: same seed and decks, then the player's answers in order.
+// The engine is deterministic for a given seed, so this lands on the same position.
+function replay({ start: startArgs, fullControl, events }) {
+  opts.fullControl = !!fullControl;
+  let res = start(startArgs);
+  let done = 0;
+  for (const ev of events) {
+    if (ev.opt) { Object.assign(opts, ev.opt); done++; continue; }
+    if (!res.prompt || res.prompt.input.type !== ev.type) return Object.assign(res, { replayed: done, diverged: true });
+    game.manabrewRespond(res.seat, res.prompt.promptId, { type: ev.type, output: ev.output });
+    res = advance();
+    done++;
+  }
+  return Object.assign(res, { replayed: done, diverged: false });
+}
+
 function respond({ seat, promptId, type, output }) {
   game.manabrewRespond(seat, promptId, { type, output });
   return advance();
@@ -204,6 +220,7 @@ self.onmessage = async (ev) => {
     else if (cmd === "start") result = clean(start(args));
     else if (cmd === "respond") result = clean(respond(args));
     else if (cmd === "refresh") result = clean(advance());
+    else if (cmd === "replay") result = clean(replay(args));
     else if (cmd === "options") { Object.assign(opts, args); result = true; }
     else throw new Error("Unknown request " + cmd);
     post({ id, ok: true, result });
