@@ -133,6 +133,53 @@ select{font:inherit;font-size:17px;min-height:48px;border-radius:10px;border:1.5
 .busy{opacity:.55;pointer-events:none}
 </style>
 
+<style>
+/* Mirrored table: opponent on top, you below; rails of groups on the left and zones on the right. */
+.oppbar{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:calc(6px + env(safe-area-inset-top)) 8px 6px;background:var(--felt-2);border-bottom:1px solid var(--line);min-width:0}
+.oppbar .nav{flex:0 0 36px;min-height:40px;border:0;background:transparent;color:var(--gold);font-size:26px;cursor:pointer}
+.oppbar .who{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;font-size:14.5px;line-height:1.2}
+.oppbar .who .nmx{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oppbar .who .stat{color:var(--muted);font-size:13.5px;white-space:nowrap}
+.oppbar .who.turn .nmx::after{content:" ●";color:var(--gold)}
+.oppbar .menu{min-height:40px;padding:4px 12px;font-size:18px}
+.stage{flex:1 1 auto;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden}
+.half{flex:1 1 0;min-height:0;display:grid;grid-template-columns:50px minmax(0,1fr) 50px;gap:6px;padding:6px 6px}
+.half.opp{background:#101a17}
+.divider{flex:0 0 2px;background:var(--line)}
+.lrail,.rrail{display:flex;flex-direction:column;gap:6px;min-height:0}
+.lrail .zbtn,.rrail .zbtn{flex:1 1 0;min-height:0;padding:2px}
+.zbtn .zl{font-size:11px}
+.zbtn b{font-size:17px}
+.field{display:flex;flex-direction:column;gap:6px;min-width:0;min-height:0}
+.frow{flex:1 1 0;min-height:0;display:flex;gap:6px;overflow-x:auto;overflow-y:hidden;overscroll-behavior:contain;align-items:stretch;border-radius:10px;background:rgba(255,255,255,.03);padding:3px}
+.frow .empty{margin:auto;color:#4f6b5d;font-size:12.5px}
+.mini{flex:0 0 86px;min-width:0;display:flex;flex-direction:column;gap:2px;text-align:left;background:var(--card);color:var(--card-ink);border:2px solid transparent;border-left:6px solid #b9b2a0;border-radius:8px;padding:4px 5px;overflow:hidden;cursor:pointer}
+.mini .nm{font-family:var(--display);font-weight:700;font-size:12.5px;line-height:1.12;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.mini .tags{display:flex;gap:3px;flex-wrap:wrap}
+.mini .tag{font-size:10px;padding:0 4px}
+.mini .pt{margin-top:auto;align-self:flex-end;font-weight:700;font-size:14px}
+.mini .makes{padding-top:2px}
+.mini .mk{min-width:16px;height:15px;font-size:10px}
+.mini.tapped{opacity:.55}
+.mini.sick{filter:grayscale(1);opacity:.5}
+.mini.can{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold),0 0 10px rgba(242,181,60,.55)}
+.mini.cW{border-left-color:#e8dfae}.mini.cU{border-left-color:#4f97cf}.mini.cB{border-left-color:#111}.mini.cR{border-left-color:#cf5a3f}.mini.cG{border-left-color:#4c9a5c}.mini.cM{border-left-color:#c9a13a}.mini.cL{border-left-color:#8a7a5c}
+.stackbox{position:absolute;left:62px;right:62px;top:50%;transform:translateY(-50%);z-index:4;background:var(--felt-3);border:1.5px solid var(--gold);border-radius:12px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;max-height:40%;overflow-y:auto}
+.stage .dock{position:absolute;left:0;right:0;bottom:0;max-height:82%;z-index:6;border-radius:16px 16px 0 0;box-shadow:0 -8px 24px rgba(0,0,0,.45)}
+.dock .line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dock .hide{min-height:36px;padding:4px 12px;font-size:14px}
+.dock .handrow{padding:2px 0 4px}
+.tabs{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:6px 10px;border-top:2px solid var(--gold);background:var(--felt-2);min-width:0}
+.tabs .where{flex:1 1 auto;min-width:0;font-family:var(--display);font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabs .where small{font-family:var(--body);font-size:13px;color:var(--muted);margin-left:8px}
+.tabs .btn{flex:0 0 auto;min-height:44px;padding:8px 12px;font-size:15px}
+.handstrip{flex:0 0 auto;display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-top:1px solid var(--line);background:var(--felt);color:var(--ink);font-size:16px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));cursor:pointer;text-align:left}
+.handstrip.can{box-shadow:inset 0 2px 0 var(--gold)}
+.handstrip.can b{color:var(--gold)}
+.handsheet .line{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.handsheet .handrow{padding:4px 0 8px}
+</style>
+
 <script type="module" src="./app.js"></script>
 </body>
 </html>

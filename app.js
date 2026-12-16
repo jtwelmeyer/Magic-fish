@@ -3,6 +3,7 @@
 
 const app = document.getElementById("app");
 const STEP = { untap: "Untap", upkeep: "Upkeep", draw: "Draw", main1: "Main phase 1", combatBegin: "Beginning of combat", combatDeclareAttackers: "Declare attackers", combatDeclareBlockers: "Declare blockers", combatFirstStrikeDamage: "First-strike damage", combatDamage: "Combat damage", combatEnd: "End of combat", main2: "Main phase 2", endOfTurn: "End step", cleanup: "Cleanup" };
+const STEP_SHORT = { untap: "Untap", upkeep: "Upkeep", draw: "Draw", main1: "Main 1", combatBegin: "Combat", combatDeclareAttackers: "Attack", combatDeclareBlockers: "Block", combatFirstStrikeDamage: "1st strike", combatDamage: "Damage", combatEnd: "Combat end", main2: "Main 2", endOfTurn: "End", cleanup: "Cleanup" };
 const ZONE_WORD = { libraryTop: "Top of library", libraryBottom: "Bottom of library", graveyard: "Graveyard", exile: "Exile", hand: "Hand" };
 
 // ---------- small DOM helper ----------
@@ -370,25 +371,27 @@ function openCard(c) {
     h("button", { class: "btn", onclick: closeSheet }, "Close"));
   render();
 }
-// Hand cards open in a sideways carousel: swipe to the next card.
-function openHand(i) {
+// Cards open in a sideways carousel: swipe to the next card in the same hand or group.
+function openHand(i) { openCarousel(() => sortedHand(), i, true); }
+function openGroup(pid, key, i) { openCarousel(() => groupCards(pid, key), i, false); }
+function openCarousel(getCards, i, isHand) {
   sheetKind = "sheet";
   sheetIdx = i;
-  sheetOrder = sortedHand().map((c) => c.id);
+  sheetOrder = getCards().map((c) => c.id);
   sheet = () => {
     // Keep the order the view opened with, so planning a card does not move it under your finger.
-    const now = sortedHand();
+    const now = getCards();
     const byId = new Map(now.map((c) => [c.id, c]));
-    const hand = [...sheetOrder.map((id) => byId.get(id)).filter(Boolean), ...now.filter((c) => !sheetOrder.includes(c.id))];
-    if (!hand.length) return h("div", { class: "sheet" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
-    sheetIdx = Math.min(sheetIdx, hand.length - 1);
+    const cards = [...sheetOrder.map((id) => byId.get(id)).filter(Boolean), ...now.filter((c) => !sheetOrder.includes(c.id))];
+    if (!cards.length) return h("div", { class: "sheet" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
+    sheetIdx = Math.min(sheetIdx, cards.length - 1);
     return h("div", { class: "sheet", style: "padding-left:0;padding-right:0" },
-      h("div", { class: "carousel", id: "carousel", onscroll: (e) => { const el = e.currentTarget; sheetIdx = Math.round(el.scrollLeft / el.clientWidth); const n = document.getElementById("cpos"); if (n) n.textContent = `${sheetIdx + 1} of ${hand.length}`; } },
-        hand.map((c) => h("div", { class: "slide" }, bigCard(c), planBar(c), cardActions(c), voteBar(c)))),
+      h("div", { class: "carousel", id: "carousel", onscroll: (e) => { const el = e.currentTarget; sheetIdx = Math.round(el.scrollLeft / el.clientWidth); const n = document.getElementById("cpos"); if (n) n.textContent = `${sheetIdx + 1} of ${cards.length}`; } },
+        cards.map((c) => h("div", { class: "slide" }, bigCard(c), isHand ? planBar(c) : null, cardActions(c), voteBar(c)))),
       h("div", { class: "row", style: "padding:0 16px" },
-        h("button", { class: "btn", "aria-label": "Previous card", disabled: hand.length < 2, onclick: () => slide(-1) }, "‹"),
-        h("div", { id: "cpos", class: "muted", style: "flex:1 0 auto;text-align:center;align-self:center;white-space:nowrap" }, `${sheetIdx + 1} of ${hand.length}`),
-        h("button", { class: "btn", "aria-label": "Next card", disabled: hand.length < 2, onclick: () => slide(1) }, "›")),
+        h("button", { class: "btn", "aria-label": "Previous card", disabled: cards.length < 2, onclick: () => slide(-1) }, "‹"),
+        h("div", { id: "cpos", class: "muted", style: "flex:1 0 auto;text-align:center;align-self:center;white-space:nowrap" }, `${sheetIdx + 1} of ${cards.length}`),
+        h("button", { class: "btn", "aria-label": "Next card", disabled: cards.length < 2, onclick: () => slide(1) }, "›")),
       h("div", { style: "padding:0 16px" }, h("button", { class: "btn", style: "width:100%", onclick: closeSheet }, "Close")));
   };
   render();
@@ -427,57 +430,140 @@ function openMenu() {
 function closeSheet() { sheet = null; sheetOrder = null; sheetKind = "sheet"; render(); }
 
 // ---------- table ----------
+// ---------- the table: opponent mirrored on top, you below ----------
+const GROUPS = {
+  crea: { label: "Creatures", short: "Crea", test: (c) => (c.types || []).includes("Creature") },
+  perm: { label: "Artifacts & enchantments", short: "A/E", test: (c) => !(c.types || []).includes("Creature") && !(c.types || []).includes("Land") },
+  land: { label: "Lands", short: "Land", test: (c) => (c.types || []).includes("Land") && !(c.types || []).includes("Creature") },
+};
+const ZONES = { exile: "Exile", graveyard: "Grave", command: "CZ", library: "Lib" };
+let oppIdx = 0;          // which opponent the top half shows
+let panelHidden = false; // the choice panel can be tucked away to look at the board
+let panelFor = -1;
+
+function groupCards(pid, key) { return battlefieldOf(pid).filter(GROUPS[key].test); }
+function canAct(c) { return actionsFor(c.id).some((x) => isReal(x) && !cantPay.has(x.cardId + ":" + gv().turn + ":" + gv().step)); }
+
+function mini(c, onclick) {
+  const cls = ["mini", colorClass(c), c.tapped ? "tapped" : "", c.summoningSick && (c.types || []).includes("Creature") ? "sick" : "", canAct(c) ? "can" : ""].join(" ");
+  const tags = [];
+  if (c.tapped) tags.push(h("span", { class: "tag" }, "Tapped"));
+  if (c.isAttacking) tags.push(h("span", { class: "tag atk" }, "Attacking"));
+  if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " dmg"));
+  for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
+  return h("button", { class: cls, onclick },
+    h("span", { class: "nm" }, c.identity.name),
+    tags.length ? h("span", { class: "tags" }, tags) : null,
+    c.power != null ? h("span", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
+    makesRow(c));
+}
+
+function half(pid, mirrored) {
+  const rows = mirrored ? ["land", "perm", "crea"] : ["crea", "perm", "land"];
+  const zones = mirrored ? ["library", "command", "graveyard", "exile"] : ["exile", "graveyard", "command", "library"];
+  const mineSide = pid === me();
+  const lrail = h("div", { class: "lrail" }, rows.map((k) => {
+    const cards = groupCards(pid, k);
+    const live = mineSide && cards.some(canAct);
+    return h("button", { class: "zbtn" + (live ? " can" : ""), onclick: () => openGroup(pid, k, 0) }, h("span", { class: "zl" }, GROUPS[k].short), h("b", null, cards.length));
+  }));
+  const field = h("div", { class: "field" }, rows.map((k) => {
+    const cards = groupCards(pid, k);
+    return h("div", { class: "frow", id: `row-${pid}-${k}` },
+      cards.length ? cards.map((c, i) => mini(c, () => openGroup(pid, k, i))) : h("span", { class: "empty" }, GROUPS[k].label));
+  }));
+  const rrail = h("div", { class: "rrail" }, zones.map((z) => {
+    const live = mineSide && zoneActs(z).length > 0;
+    return h("button", { class: "zbtn" + (live ? " can" : ""), onclick: () => openZone(z, pid) }, h("span", { class: "zl" }, ZONES[z]), h("b", null, zoneCount(z, pid)));
+  }));
+  return h("div", { class: "half" + (mirrored ? " opp" : " mine") }, lrail, field, rrail);
+}
+
 function renderTable() {
   const g = gv(), mine = me();
-  const active = playerById(g.activePlayerId);
-  const top = h("div", { class: "top" },
-    h("div", { class: "line" },
-      h("div", { class: "where" }, g.activePlayerId === mine || humans() > 1
-        ? `${humans() > 1 ? (active ? active.name + " · " : "") : ""}Turn ${turnsOf(g.activePlayerId) || 1} · ${STEP[g.step] || g.step}`
-        : `${active ? active.name : ""} · ${STEP[g.step] || g.step}`),
-      h("button", { class: "btn ghost", style: "min-height:40px;padding:6px 12px", onclick: openMenu, "aria-label": "Menu" }, "Menu")),
-    h("div", { class: "chips" }, g.players.map((p) => {
-      const pool = Object.entries(p.manaPool || {}).filter(([, n]) => n > 0);
-      return h("div", { class: "chip" + (p.id === mine ? " me" : "") + (p.id === g.activePlayerId ? " turn" : "") },
-        h("div", null, p.name),
-        h("div", null, h("b", null, p.life), " life · ", zoneCount("hand", p.id), " in hand",
-          pool.length ? [" · ", pool.map(([c, n]) => [...Array(Math.min(n, 12))].map(() => h("span", { class: "pip " + c }, c)))] : null));
-    })));
+  const opps = g.players.filter((p) => p.id !== mine);
+  oppIdx = Math.min(oppIdx, Math.max(0, opps.length - 1));
+  const o = opps[oppIdx];
+  const pool = (p) => Object.entries(p.manaPool || {}).filter(([, n]) => n > 0).map(([c, n]) => [...Array(Math.min(n, 9))].map(() => h("span", { class: "pip " + c }, c)));
+  const oppBar = h("div", { class: "oppbar" },
+    opps.length > 1 ? h("button", { class: "nav", "aria-label": "Previous opponent", onclick: () => { oppIdx = (oppIdx + opps.length - 1) % opps.length; render(); } }, "‹") : h("span", { class: "nav" }),
+    h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") }, o ? [h("b", { class: "nmx" }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} cards`, pool(o))] : ""),
+    opps.length > 1 ? h("button", { class: "nav", "aria-label": "Next opponent", onclick: () => { oppIdx = (oppIdx + 1) % opps.length; render(); } }, "›") : h("span", { class: "nav" }),
+    h("button", { class: "btn ghost menu", onclick: openMenu, "aria-label": "Menu" }, "☰"));
+  const stack = g.stack.length ? h("div", { class: "stackbox" }, h("div", { class: "muted", style: "font-size:12.5px" }, "Stack · top resolves first"),
+    g.stack.slice().reverse().map((s) => h("div", { class: "stackitem" }, h("b", null, s.identity.name), " · ", (playerById(s.controllerId) || {}).name || ""))) : null;
+  const stage = h("div", { class: "stage" },
+    o ? half(o.id, true) : null,
+    h("div", { class: "divider" }),
+    half(mine, false),
+    stack,
+    renderPanel());
+  return [oppBar, stage, renderTabs(), handStrip()];
+}
 
-  const sections = [];
-  for (const p of g.players) {
-    if (p.id === mine) continue;
-    const bf = battlefieldOf(p.id);
-    if (!bf.length && modes[g.players.indexOf(p)] === "passive") continue;
-    sections.push(h("div", { class: "zone" },
-      h("h3", null, h("span", null, p.name + "’s side"), h("span", null, `${zoneCount("library", p.id)} library · ${zoneCount("graveyard", p.id)} graveyard`)),
-      bf.length ? h("div", { class: "grid" }, bf.map((c) => tile(c))) : null));
-  }
-  if (g.stack.length) {
-    sections.push(h("div", { class: "zone" }, h("h3", null, "Stack (top resolves first)"),
-      h("div", { class: "list" }, g.stack.slice().reverse().map((s) => h("div", { class: "stackitem" },
-        h("b", null, s.identity.name), " — ", (playerById(s.controllerId) || {}).name || "", h("div", null, mana(s.sourceAbilityText || s.text || "")))))));
-  }
-  const bf = battlefieldOf(mine);
-  const lands = bf.filter((c) => (c.types || []).includes("Land") && !(c.types || []).includes("Creature"));
-  const others = bf.filter((c) => !lands.includes(c));
-  if (others.length) sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your permanents"), h("span", null, others.length)),
-    h("div", { class: "grid" }, others.map((c) => tile(c)))));
-  if (lands.length) sections.push(h("div", { class: "zone" }, h("h3", null, h("span", null, "Your lands"), h("span", null, `${lands.filter((c) => !c.tapped).length} of ${lands.length} untapped`)),
-    h("div", { class: "grid" }, lands.map((c) => tile(c)))));
+function handStrip() {
   const hand = sortedHand();
-  const strip = h("div", { class: "handstrip" },
-    h("div", { class: "handlabel" }, `Your hand · ${hand.length}`),
-    hand.length ? h("div", { class: "handrow", id: "handrow" }, hand.map((c, i) => tile(c, { hand: true, onclick: () => openHand(i) }))) : null);
+  const n = hand.filter(canAct).length;
+  return h("button", { class: "handstrip" + (n ? " can" : ""), onclick: openHandPanel },
+    h("span", null, h("b", null, "Hand " + hand.length), n ? ` · ${n} playable` : ""), h("span", null, `${(playerById(me()) || {}).life} life  ▴`));
+}
+function openHandPanel() {
+  sheetKind = "hand";
+  sheet = () => {
+    const hand = sortedHand();
+    return h("div", { class: "sheet handsheet" },
+      h("div", { class: "line" }, h("h2", null, `Hand · ${hand.length}`), h("button", { class: "btn", onclick: closeSheet }, "▾ Close")),
+      hand.length ? h("div", { class: "handrow", id: "handrow" }, hand.map((c, i) => tile(c, { hand: true, onclick: () => openHand(i) }))) : h("div", { class: "muted" }, "No cards in hand."));
+  };
+  render();
+}
 
-  const rail = h("div", { class: "rail" },
-    zoneButton("exile", "Exile"),
-    h("div", { class: "gap" }),
-    zoneButton("graveyard", "Graveyard"),
-    h("div", { class: "gap" }),
-    zoneButton("command", "Command"),
-    zoneButton("library", "Library"));
-  return [top, h("div", { class: "middle" }, h("div", { class: "table", id: "table" }, sections), rail), renderDock(), strip];
+// One row of short buttons: what you can do when nothing needs choosing.
+function renderTabs() {
+  const g = gv();
+  const myself = playerById(me()) || {};
+  const where = h("div", { class: "where" }, `T${turnsOf(g.activePlayerId) || 1} · ${STEP_SHORT[g.step] || g.step}`, pool(myself));
+  function pool(p) { return Object.entries(p.manaPool || {}).filter(([, n]) => n > 0).map(([c, n]) => [...Array(Math.min(n, 9))].map(() => h("span", { class: "pip " + c }, c))); }
+  const cls = "tabs" + (busy ? " busy" : "");
+  if (cur.over) {
+    const w = playerById(g.winnerId);
+    return h("div", { class: cls }, h("div", { class: "where" }, w ? `${w.name} wins` : "Game over"),
+      h("button", { class: "btn gold", onclick: endGame }, "New game"), h("button", { class: "btn", onclick: openLog }, "Log"));
+  }
+  if (!cur.prompt) return h("div", { class: cls }, where, h("span", { class: "muted" }, "…"));
+  const inp = cur.prompt.input;
+  if (inp.type !== "chooseAction") {
+    return h("div", { class: cls }, where, panelHidden ? h("button", { class: "btn gold", onclick: () => { panelHidden = false; render(); } }, "Show choice ▴") : null);
+  }
+  const myTurn = g.activePlayerId === me();
+  const stack = g.stack.length > 0;
+  const manaActs = inp.actions.filter((a) => a.type === "activateAbility" && a.isManaAbility);
+  const undo = inp.actions.filter((a) => a.type === "undoMana");
+  const anything = inp.actions.some((a) => isReal(a) && !cantPay.has(a.cardId + ":" + g.turn + ":" + g.step));
+  const passLabel = stack ? "Resolve" : !myTurn ? "Pass" : g.step === "main1" ? "Combat" : g.step === "main2" ? "End turn" : "Pass";
+  return h("div", { class: cls }, where,
+    h("button", { class: "btn" + (anything ? "" : " gold"), onclick: () => answer({ type: "pass", exhaustStack: false }) }, passLabel),
+    myTurn && !stack && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "cleanup", throughCombat: true } }) }, "End turn") : null,
+    manaActs.length || undo.length ? h("button", { class: "btn ghost", onclick: () => openMana(manaActs, undo) }, "Mana") : null);
+}
+function openMana(manaActs, undo) {
+  sheetKind = "sheet";
+  sheet = () => h("div", { class: "sheet" }, h("h2", null, "Tap for mana"),
+    h("div", { class: "list" },
+      undo.map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) }, actionLabel(a))),
+      manaActs.map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) }, nameOf(a.cardId), " ", (a.producedMana || []).map((m) => h("span", { class: "pip " + m.color }, m.color))))),
+    h("button", { class: "btn", onclick: closeSheet }, "Close"));
+  render();
+}
+
+// Choices that need more than a button fly up over your side of the table.
+function renderPanel() {
+  if (!cur.prompt || cur.over) return null;
+  const inp = cur.prompt.input;
+  if (inp.type === "chooseAction") return null;
+  if (panelFor !== cur.prompt.promptId) { panelFor = cur.prompt.promptId; panelHidden = false; }
+  if (panelHidden) return null;
+  return renderDock();
 }
 
 // ---------- zones on the right: exile, graveyard, command zone, library ----------
@@ -486,22 +572,19 @@ function zoneActs(zone) {
   const ids = new Set(zoneCards(zone, me()).map((c) => c.id));
   return p.input.actions.filter((a) => isReal(a) && ids.has(a.cardId));
 }
-function zoneButton(zone, label) {
-  const n = zoneCount(zone, me());
-  const live = zoneActs(zone).length > 0;
-  return h("button", { class: "zbtn" + (live ? " can" : ""), onclick: () => openZone(zone, label) },
-    h("span", { class: "zl" }, label), h("b", null, n));
-}
-function openZone(zone, label) {
+const ZONE_NAME = { exile: "Exile", graveyard: "Graveyard", command: "Command zone", library: "Library" };
+function openZone(zone, pid) {
   sheet = () => {
-    const cards = zoneCards(zone, me()).filter((c) => c.visibility !== "hidden");
-    const hidden = zoneCount(zone, me()) - cards.length;
+    const cards = zoneCards(zone, pid).filter((c) => c.visibility !== "hidden");
+    const total = zoneCount(zone, pid);
+    const hidden = total - cards.length;
     const list = zone === "graveyard" ? cards.slice().reverse() : cards;
+    const owner = pid === me() ? "" : ((playerById(pid) || {}).name || "") + " · ";
     return h("div", { class: "fly" },
-      h("div", { class: "line" }, h("h2", null, `${label} · ${zoneCount(zone, me())}`), h("button", { class: "btn", onclick: closeSheet }, "Close")),
+      h("div", { class: "line" }, h("h2", null, `${owner}${ZONE_NAME[zone]} · ${total}`), h("button", { class: "btn", onclick: closeSheet }, "Close")),
       list.length ? h("div", { class: "list" }, list.map((c) => h("div", { class: "list" }, tile(c, { full: true }), cardActions(c)))) : null,
-      hidden > 0 ? h("div", { class: "muted" }, zone === "library" ? `${hidden} cards, face down.` : `${hidden} face-down cards.`) : null,
-      !list.length && !hidden ? h("div", { class: "muted" }, "Empty.") : null);
+      hidden > 0 ? h("div", { class: "muted" }, `${hidden} face-down card${hidden > 1 ? "s" : ""}.`) : null,
+      !total ? h("div", { class: "muted" }, "Empty.") : null);
   };
   sheetKind = "fly";
   render();
@@ -536,12 +619,14 @@ function renderDock() {
   if (!cur.prompt) return h("div", { class: cls }, h("div", { class: "ask" }, "Waiting for the engine…"));
   const inp = cur.prompt.input;
   const who = playerName(cur.seat);
-  const head = humans() > 1 ? h("div", { class: "sub" }, "Deciding: ", h("b", null, who)) : null;
+  const head = h("div", { class: "line" }, humans() > 1 ? h("div", { class: "sub" }, "Deciding: ", h("b", null, who)) : h("span"),
+    h("button", { class: "btn ghost hide", onclick: () => { panelHidden = true; render(); } }, "▾ Hide"));
   const D = (...kids) => h("div", { class: cls }, head, kids);
 
   switch (inp.type) {
     case "mulligan":
       return D(h("div", { class: "ask" }, inp.mulliganCount ? `Keep this hand? (mulligan ${inp.mulliganCount})` : "Keep this opening hand?"),
+        h("div", { class: "handrow" }, sortedHand().map((c, i) => tile(c, { hand: true, onclick: () => openHand(i) }))),
         h("div", { class: "row" },
           h("button", { class: "btn gold", onclick: () => answer({ type: "mulliganDecision", keep: true }, "kept a hand") }, "Keep"),
           h("button", { class: "btn", onclick: () => answer({ type: "mulliganDecision", keep: false }, "took a mulligan") }, "Mulligan")));
@@ -747,7 +832,8 @@ function render() {
   const scroll = table ? table.scrollTop : 0;
   const hr = document.getElementById("handrow");
   const hFromRight = hr ? hr.scrollWidth - hr.clientWidth - hr.scrollLeft : 0;
-  const car = document.getElementById("carousel");
+  const rowScroll = {};
+  document.querySelectorAll(".frow").forEach((r) => { rowScroll[r.id] = r.scrollLeft; });
   const kids = cur ? renderTable() : [renderSetup(null)];
   if (sheet) kids.push(h("div", { class: "veil" + (sheetKind === "fly" ? " side" : ""), onclick: (e) => { if (e.target.classList.contains("veil")) closeSheet(); } }, sheet()));
   if (toastMsg) kids.push(h("div", { class: "toast", role: "alert", onclick: () => { toastMsg = null; render(); } }, toastMsg));
@@ -756,6 +842,7 @@ function render() {
   if (t2) t2.scrollTop = scroll;
   const hr2 = document.getElementById("handrow");
   if (hr2) hr2.scrollLeft = hr2.scrollWidth - hr2.clientWidth - hFromRight;
+  document.querySelectorAll(".frow").forEach((r) => { if (r.id in rowScroll) r.scrollLeft = rowScroll[r.id]; });
   const car2 = document.getElementById("carousel");
   if (car2) { car2.style.scrollBehavior = "auto"; car2.scrollLeft = sheetIdx * car2.clientWidth; car2.style.scrollBehavior = ""; }
 }
