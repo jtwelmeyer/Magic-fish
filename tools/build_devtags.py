@@ -65,12 +65,14 @@ for d in decks:
     dci = set().union(*[ci_of.get(n, set()) for n in d["commanders"]]) if d["commanders"] else set("WUBRG")
     fits = lambda n: n in ci_of and ci_of[n] <= dci and n not in pool
     dc, seen, near = [], set(), collections.Counter()
-    nearwhy = {}
+    nearwhy = {}; nearlist = []
     for names, prod in combos:
         miss = names - pool
         if not miss and names not in seen: seen.add(names); dc.append({"pieces": sorted(names), "makes": prod})
         elif len(miss) == 1:
             m = next(iter(miss))
+            if m in ci_of and ci_of[m] <= dci and len(names) - 1 >= 1:
+                nearlist.append({"pieces": sorted(names), "missing": m, "owned": m in owned_names, "makes": prod})
             if m in owned_names and fits(m): near[m] += 1; nearwhy.setdefault(m, prod)
     dc.sort(key=lambda x: len(x["pieces"])); dc = dc[:60]
     pieces = {n for x in dc for n in x["pieces"]}
@@ -88,6 +90,12 @@ for d in decks:
         cand = [x for x in col if fits(x["n"]) and r in x["tg"] and x["n"] not in have and x["cmc"] <= 4]
         cand.sort(key=lambda x: (x["cmc"], -len(x["in"])))
         for x in cand[:3]: recs.append({"n": x["n"], "why": f"{r} (deck has {counts[r]})"}); have.add(x["n"])
-    out[d["name"]] = {"tags": t, "combos": dc, "recs": recs[:20], "ci": "".join(sorted(dci))}
+    # Near combos: one card short. Prefer ones you own, then short ones; keep a manageable list.
+    seenn = set(); nl = []
+    for x in sorted(nearlist, key=lambda x: (not x["owned"], len(x["pieces"]))):
+        k = tuple(x["pieces"])
+        if k in seenn: continue
+        seenn.add(k); nl.append(x)
+    out[d["name"]] = {"tags": t, "combos": dc, "near": nl[:40], "recs": recs[:20], "ci": "".join(sorted(dci))}
 json.dump(out, open("data/devtags.json", "w"), separators=(",", ":"))
 print(len(out), "decks;", len(col), "collection cards;", sum(len(v["recs"]) for v in out.values()), "suggestions")

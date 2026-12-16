@@ -639,7 +639,9 @@ function renderTable() {
   }
   tabs.classList.add("actionbar");
   tabs.prepend(...moved);
-  const phase = h("div", { class: "phasebar" + (busy ? " busy" : "") }, where, h("span", { class: "life" }, `${(playerById(mine) || {}).life} life`));
+  const bf = battlefieldOf(mine);
+  const stats = dev ? h("span", { class: "gstats" }, `Lands ${bf.filter((c) => (c.types || []).includes("Land")).length} · Perms ${bf.length} · Grave ${zoneCount("graveyard", mine)}`) : null;
+  const phase = h("div", { class: "phasebar" + (busy ? " busy" : "") }, where, stats, h("span", { class: "life" }, `${(playerById(mine) || {}).life} life`));
   // Buttons sit closest to the battlefield; information below them.
   return [oppBar, stage, tabs, handStrip(), phase];
 }
@@ -649,6 +651,7 @@ function handStrip() {
   const n = hand.filter(canAct).length;
   return h("div", { class: "handstrip" + (n ? " can" : "") },
     h("button", { class: "hs hand", onclick: openHandPanel }, h("b", null, `Hand (${hand.length})`), " ▴"),
+    h("button", { class: "hs mana", onclick: () => { const acts = cur.prompt && cur.prompt.input.type === "chooseAction" ? cur.prompt.input.actions : []; openMana(acts.filter((a) => a.type === "activateAbility" && a.isManaAbility), acts.filter((a) => a.type === "undoMana")); } }, "Mana ", h("b", null, availableMana())),
     h("button", { class: "hs lib", onclick: () => openZone("library", me()) }, "Library ", h("b", null, zoneCount("library", me()))));
 }
 function openHandPanel() {
@@ -931,6 +934,55 @@ function devOdds() {
   const landInHand = zoneCards("hand", me()).some((c) => (c.types || []).includes("Land"));
   return { U, lib: zoneCount("library", me()), byKey, landDrop: landInHand ? 1 : byKey.land.next, landInHand, pool };
 }
+// Where each of my cards is right now, by name.
+function myWhere() {
+  const g = gv(), mine = me(), where = new Map();
+  for (const z of g.zones) if (z.ownerId === mine && z.zone !== "library") for (const c of z.cards) if (c.identity) where.set(c.identity.name, z.zone);
+  return where;
+}
+// Chance that every card in `need` (one copy each, all still in the library) shows up within n draws.
+function allWithin(U, k, n) { if (k === 0) return 1; if (n < k || U < k) return 0; return choose(U - k, n - k) / choose(U, n); }
+function comboChance(pieces, where, pool, U) {
+  const ready = (p) => ["hand", "battlefield", "command"].includes(where.get(p));
+  const missing = pieces.filter((p) => !ready(p));
+  const inLib = missing.filter((p) => pool && pool.get(p) > 0);
+  const elsewhere = missing.filter((p) => !inLib.includes(p));
+  return { missing, inLib, elsewhere, n3: elsewhere.length ? null : allWithin(U, inLib.length, 3), n10: elsewhere.length ? null : allWithin(U, inLib.length, 10) };
+}
+const chanceCls = (x) => (x == null ? "" : x >= 0.5 ? "hi" : x >= 0.15 ? "mid" : "lo");
+function combosView() {
+  const { name, dt } = devDeck(); const where = myWhere(); const pool = unseenPool();
+  const U = pool ? [...pool.values()].reduce((a, b) => a + b, 0) : 0;
+  const ready = (p) => ["hand", "battlefield", "command"].includes(where.get(p));
+  const pieceChip = (p, extra = "") => h("button", { class: "piece " + extra + (ready(p) ? " have" : where.get(p) ? " gone" : ""), onclick: () => openNameCard(p) }, p, where.get(p) && !ready(p) ? ` (${ZONE_WORD[where.get(p)] || where.get(p)})` : "");
+  const odds = (c) => c.missing.length === 0 ? h("span", { class: "odd hi" }, "Assembled")
+    : c.elsewhere.length ? h("span", { class: "odd lo" }, `${c.elsewhere.length} piece${c.elsewhere.length > 1 ? "s" : ""} out of reach`)
+    : [h("span", { class: "odd " + chanceCls(c.n3) }, `Next 3: ${pct(c.n3)}`), h("span", { class: "odd " + chanceCls(c.n10) }, `Next 10: ${pct(c.n10)}`)];
+  const full = dt.combos.map((x) => ({ ...x, c: comboChance(x.pieces, where, pool, U) })).sort((a, b) => a.c.missing.length - b.c.missing.length || (b.c.n10 || 0) - (a.c.n10 || 0));
+  const near = (dt.near || []).map((x) => ({ ...x, c: comboChance(x.pieces.filter((p) => p !== x.missing), where, pool, U) }));
+  const side = sideOf();
+  return [
+    h("div", { class: "devsub" }, `In the deck (${full.length})`),
+    full.length ? full.map((x) => h("div", { class: "combo" + (x.c.missing.length ? "" : " ready") },
+      h("div", null, x.pieces.map((p) => pieceChip(p))), h("div", { class: "cline" }, h("span", { class: "devsub" }, x.makes), odds(x.c)))) : h("div", { class: "muted" }, "None"),
+    h("div", { class: "devsub" }, `One card away (${near.length})`),
+    near.map((x) => h("div", { class: "combo near" },
+      h("div", null, x.pieces.filter((p) => p !== x.missing).map((p) => pieceChip(p)),
+        h("button", { class: "piece add" + (side.includes(x.missing) ? " side" : ""), onclick: () => openNameCard(x.missing, [[side.includes(x.missing) ? "In sideboard" : "Add to sideboard", () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(x.missing)) sb.picks.push(x.missing); saveSide(); }, true]]) }, "+ ", x.missing, x.owned ? h("small", null, " owned") : h("small", { class: "no" }, " not owned"))),
+      h("div", { class: "cline" }, h("span", { class: "devsub" }, x.makes), x.c.missing.length ? null : h("span", { class: "odd mid" }, "Rest assembled"))))];
+}
+// Strategy notes per deck: lines of play, sequences, combos to aim for.
+let strategy = (() => { try { return JSON.parse(localStorage.getItem("magicfish.strategy") || "{}") || {}; } catch (e) { return {}; } })();
+const saveStrategy = () => { try { localStorage.setItem("magicfish.strategy", JSON.stringify(strategy)); } catch (e) {} };
+function strategyView() {
+  const { name, dt } = devDeck();
+  const box = h("textarea", { class: "strategy", placeholder: "", oninput: (e) => { strategy[name] = e.target.value; saveStrategy(); } });
+  box.value = strategy[name] || "";
+  const add = (t) => { strategy[name] = ((strategy[name] || "").trim() + "\n" + t).trim() + "\n"; saveStrategy(); render(); };
+  const lines = [...dt.combos, ...(dt.near || []).slice(0, 8)].map((x) => x.pieces.join(" + ") + " → " + x.makes);
+  return [box, h("div", { class: "devsub" }, "Add a combo line"), h("div", { class: "chips" }, lines.map((l) => h("button", { class: "chip", onclick: () => add(l) }, l)))];
+}
+
 function devPanel() {
   needColl();
   const tab = (k, label) => h("button", { class: "devtab" + (devTab === k ? " on" : ""), onclick: () => { devTab = k; render(); } }, label);
@@ -951,18 +1003,9 @@ function devPanel() {
         strip("Sideboard", side, (n) => openNameCard(n, sideCardButtons(n), whyOf(n)), h("button", { class: "tagadd", "aria-label": "Add to sideboard", onclick: pickIn }, "+"))];
     }
   } else if (devTab === "combos") {
-    const cw = comboWatch();
-    body = cw.length ? cw.map((x) => h("div", { class: "combo" + (x.missing.length ? "" : " ready") },
-      h("div", null, x.pieces.map((p) => h("span", { class: "piece" + (x.have.includes(p) ? " have" : "") }, p))),
-      h("div", { class: "devsub" }, x.makes, x.missing.length === 0 ? " · assembled" : x.p3 != null ? ` · last piece in next 3: ${pct(x.p3)}` : ` · missing ${x.missing.length}`)))
-      : h("div", { class: "muted" }, "No known combos in this deck");
-  } else if (devTab === "game") {
-    const mine = me();
-    const bf = battlefieldOf(mine);
-    const voted = Object.entries(votedNow).map(([k, v]) => [nameOf(k.split(":")[0]) + (k.split(":")[2] ? " · " + k.split(":").slice(2).join(":") : ""), v.dir]);
-    body = [["Your turn", turnsOf(mine) || 1], ["Lands in play", bf.filter((c) => (c.types || []).includes("Land")).length], ["Permanents", bf.length], ["Graveyard", zoneCount("graveyard", mine)], ["Life", (playerById(mine) || {}).life]]
-      .map(([a, b]) => h("div", { class: "devline" }, h("span", null, a), h("b", null, b)))
-      .concat(h("div", { class: "devsub" }, "Votes this game"), voted.length ? voted.map(([n, d]) => h("div", { class: "devline" }, h("span", null, n), h("b", null, d === "up" ? "▲" : "▼"))) : h("div", { class: "muted" }, "None yet"));
+    body = combosView();
+  } else if (devTab === "strategy") {
+    body = strategyView();
   } else {
     const sw = swapOf(), diff = sw.in.length - sw.out.length;
     const stale = compare && (compare.deck !== devDeck().name || compare.out.join("|") !== sw.out.join("|") || compare.in.join("|") !== sw.in.join("|"));
@@ -986,7 +1029,7 @@ function devPanel() {
     h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3, onclick: () => { runCompare(); render(); } }, compare ? "Run again" : "Compare"),
     compare ? h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(compareReport()); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report") : null,
     swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; saveSide(); compare = null; render(); } }, "Clear") : null) : null;
-  return h("div", { class: "devpanel" + (devTab === "lab" ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("game", "Game"), tab("lab", "Swap lab")), h("div", { class: "devbody" }, body), labActs);
+  return h("div", { class: "devpanel" + (devTab === "lab" ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab")), h("div", { class: "devbody" }, body), labActs);
 }
 
 // ---------- slot performance (dev mode card view) ----------
