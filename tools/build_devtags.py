@@ -96,6 +96,6 @@ for d in decks:
         k = tuple(x["pieces"])
         if k in seenn: continue
         seenn.add(k); nl.append(x)
-    out[d["name"]] = {"tags": t, "combos": dc, "near": nl[:40], "recs": recs[:20], "ci": "".join(sorted(dci))}
+    out[d["name"]] = {"tags": t, "combos": dc, "near": nl[:80], "recs": recs[:20], "ci": "".join(sorted(dci))}
 json.dump(out, open("data/devtags.json", "w"), separators=(",", ":"))
 print(len(out), "decks;", len(col), "collection cards;", sum(len(v["recs"]) for v in out.values()), "suggestions")

@@ -267,6 +267,41 @@ td.ivs{white-space:nowrap;width:1%}
 table.labroles td.up{color:#8bd450;font-weight:700}table.labroles td.down{color:#ff8a3d;font-weight:700}
 table.labroles td small{font-size:11px}
 table.labroles tr.want td:first-child{box-shadow:inset 4px 0 0 var(--gold)}
+.cgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.9fr) minmax(0,1.1fr);gap:4px 6px;align-items:start}
+.cleft{grid-column:1/4;text-align:left;font:inherit;font-weight:700;font-size:14.5px;color:var(--ink);background:var(--felt-3);border:1.5px solid #34503f;border-radius:8px;padding:6px 8px;margin-top:4px}
+.cleft.have{border-color:var(--gold)}
+.cleft small{color:var(--muted);font-weight:400}
+.cleft .fold{display:inline-block;width:16px;color:var(--gold)}
+.cstub{grid-column:1;border-left:2px solid #34503f;margin-left:10px;align-self:stretch}
+.cmid{grid-column:2;font:inherit;font-size:13px;color:var(--ink);background:transparent;border:1px dashed #5d7466;border-radius:8px;padding:4px 6px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:3px}
+.cmid.full{border-style:solid;border-color:#8bd450}
+.cright{grid-column:3;display:flex;flex-wrap:wrap;gap:3px}
+.piece.r0{border:1.5px solid var(--gold)}.piece.r2{opacity:.75}
+.piecegrid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.piecegrid.three{grid-template-columns:1fr 1fr 1fr}
+.pcard img{width:100%;border-radius:8px;display:block}
+.quick .tq{max-width:100%;white-space:normal}
+.cleft{grid-column:1;margin-top:0;align-self:stretch;display:flex;align-items:flex-start;gap:2px;flex-wrap:wrap;font-size:13.5px}
+.cleft.folded{grid-column:1/4}
+.cgrid{row-gap:5px}
+.cleft{display:block;text-align:left;vertical-align:top}
+.cleft>*{vertical-align:top}
+.simgrid.one{grid-template-columns:1fr}
+.simcell.two{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.8fr) minmax(0,.8fr);gap:6px}
+.simcell.two b{text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.simcell.two b.oth{color:#9fd3ff}
+.simcell.head b{font-size:12px}
+select.deckpick{width:100%;min-height:42px;border-radius:10px;border:1.5px solid #34503f;background:var(--felt-3);color:var(--ink);font:inherit;font-size:16px;padding:6px 10px}
+.simcell.two{padding:1px 0;font-size:12.5px;line-height:1.35}
+/* numbers: a plain, lighter face with even-width digits */
+.pbar,table.odds td,table.cmp td,.simcell b,.odd,.devline b,.iv{font-family:-apple-system,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;font-variant-numeric:tabular-nums;font-weight:500}
+.simcell b{font-weight:600}
+.pbar{font-weight:500;letter-spacing:.01em}
+.simgrid.one{grid-template-columns:1fr 1fr;column-gap:10px}
+.simcell.two{grid-template-columns:minmax(0,1fr) auto auto;gap:5px}
+.simcell.two.head{grid-column:1/-1}
+.simlegend{display:flex;gap:12px;font-size:12.5px;color:var(--ink)}
+.simlegend .oth{color:#9fd3ff}
 </style>
 </head>
 <body>

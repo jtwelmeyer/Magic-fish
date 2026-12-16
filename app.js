@@ -744,7 +744,9 @@ let DEVTAGS = {};
 let devTab = "odds";
 let labResult = null;
 const isGoldfish = () => modes.length === 2 && modes.filter((m) => m === "human").length === 1 && modes.includes("passive");
-function devDeck() { const name = deckOf[cur.seat]; return { name, def: DECKS.find((d) => d.name === name), dt: DEVTAGS[name] || { tags: {}, combos: [] } }; }
+let deckCtxName = null; // set briefly to score another deck with the same tools
+function withDeck(name, fn) { const prev = deckCtxName; deckCtxName = name; try { return fn(); } finally { deckCtxName = prev; } }
+function devDeck() { const name = deckCtxName || deckOf[cur.seat]; return { name, def: DECKS.find((d) => d.name === name), dt: DEVTAGS[name] || { tags: {}, combos: [] } }; }
 function choose(n, k) { if (k < 0 || k > n) return 0; let r = 1; for (let i = 1; i <= k; i++) r = (r * (n - k + i)) / i; return r; }
 // Chance of at least one hit in the next n draws: K hits among U unseen cards.
 const atLeastOne = (U, K, n) => (U <= 0 ? 0 : 1 - choose(U - K, Math.min(n, U)) / choose(U, Math.min(n, U)));
@@ -967,26 +969,49 @@ function comboChance(pieces, where, pool, U) {
   return { missing, inLib, elsewhere, n3: elsewhere.length ? null : allWithin(U, inLib.length, 3), n10: elsewhere.length ? null : allWithin(U, inLib.length, 10) };
 }
 const chanceCls = (x) => (x == null ? "" : x >= 0.5 ? "hi" : x >= 0.15 ? "mid" : "lo");
+// ---- combos, grouped by the deck card they start from ----
+// Left: a card in your deck (tap to fold its rows). Middle: what the combo makes (tap to see all
+// pieces side by side). Right: the other piece(s), deck cards first, then cards you own, then the rest.
+const comboFold = new Set();
+const comboTypeOn = new Set();
+const ctype = (makes) => (makes || "").split(", ")[0].replace(/^(Near-)?[Ii]nfinite /, "").replace(/^./, (c) => c.toUpperCase());
+function openPieces(pieces, makes) {
+  sheetKind = "sheet";
+  sheet = () => h("div", { class: "sheet" }, h("div", { class: "infoline note" }, h("span", null, (makes || "").replace(/(Near-)?[Ii]nfinite /g, ""))),
+    h("div", { class: "piecegrid" + (pieces.length > 2 ? " three" : "") }, pieces.map((p) => { const ci = cardInfo(p); return h("div", { class: "pcard" }, artOk && ci.img ? h("img", { src: ci.img, alt: p }) : h("div", { class: "big" }, h("div", { class: "nm" }, p), h("div", { class: "tx" }, mana(ci.text || "")))); })),
+    h("div", { class: "sheetfoot" }, h("button", { class: "btn", onclick: closeSheet }, "Close")));
+  render();
+}
 function combosView() {
-  const { name, dt } = devDeck(); const where = myWhere(); const pool = unseenPool();
+  const { def, dt, name } = devDeck(); const where = myWhere(); const pool = unseenPool();
   const U = pool ? [...pool.values()].reduce((a, b) => a + b, 0) : 0;
+  const inDeck = new Set(def.cards.concat(def.commanders));
+  const owned = (p) => !!(COLL && COLL.get(p));
+  const rank = (p) => (inDeck.has(p) ? 0 : owned(p) ? 1 : 2);
+  const all = [...dt.combos.map((x) => ({ ...x, full: true })), ...(dt.near || []).map((x) => ({ ...x, full: false }))];
+  const types = [...new Set(all.map((x) => ctype(x.makes)))].sort();
+  const groups = new Map();
+  for (const x of all) {
+    if (comboTypeOn.size && !comboTypeOn.has(ctype(x.makes))) continue;
+    for (const p of x.pieces) if (inDeck.has(p)) {
+      if (!groups.has(p)) groups.set(p, []);
+      groups.get(p).push({ ...x, others: x.pieces.filter((q) => q !== p).sort((a, b) => rank(a) - rank(b) || a.localeCompare(b)) });
+    }
+  }
+  const sorted = [...groups.entries()].sort((a, b) => b[1].filter((x) => x.full).length - a[1].filter((x) => x.full).length || b[1].length - a[1].length || a[0].localeCompare(b[0]));
   const ready = (p) => ["hand", "battlefield", "command"].includes(where.get(p));
-  const pieceChip = (p, extra = "") => h("button", { class: "piece " + extra + (ready(p) ? " have" : where.get(p) ? " gone" : ""), onclick: () => openNameCard(p) }, p, where.get(p) && !ready(p) ? ` (${ZONE_WORD[where.get(p)] || where.get(p)})` : "");
-  const odds = (c) => c.missing.length === 0 ? h("span", { class: "odd hi" }, "Assembled")
-    : c.elsewhere.length ? h("span", { class: "odd lo" }, `${c.elsewhere.length} piece${c.elsewhere.length > 1 ? "s" : ""} out of reach`)
-    : [h("span", { class: "odd " + chanceCls(c.n3) }, `Next 3: ${pct(c.n3)}`), h("span", { class: "odd " + chanceCls(c.n10) }, `Next 10: ${pct(c.n10)}`)];
-  const full = dt.combos.map((x) => ({ ...x, c: comboChance(x.pieces, where, pool, U) })).sort((a, b) => a.c.missing.length - b.c.missing.length || (b.c.n10 || 0) - (a.c.n10 || 0));
-  const near = (dt.near || []).map((x) => ({ ...x, c: comboChance(x.pieces.filter((p) => p !== x.missing), where, pool, U) }));
-  const side = sideOf();
+  const chance = (x) => { const c = comboChance(x.pieces, where, pool, U); return c.missing.length === 0 ? h("span", { class: "odd hi" }, "Ready") : c.n10 != null ? h("span", { class: "odd " + chanceCls(c.n10) }, "by 10: " + pct(c.n10)) : null; };
+  const other = (p) => h("button", { class: "piece r" + rank(p) + (ready(p) ? " have" : ""), onclick: () => openNameCard(p, rank(p) ? [[sideOf().includes(p) ? "In sideboard" : "Add to sideboard", () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(p)) sb.picks.push(p); saveSide(); }, true]] : []) }, p, rank(p) === 1 ? h("small", null, " owned") : rank(p) === 2 ? h("small", { class: "no" }, " not owned") : null);
   return [
-    h("div", { class: "devsub" }, `In the deck (${full.length})`),
-    full.length ? full.map((x) => h("div", { class: "combo" + (x.c.missing.length ? "" : " ready") },
-      h("div", null, x.pieces.map((p) => pieceChip(p))), h("div", { class: "cline" }, h("span", { class: "devsub" }, x.makes), odds(x.c)))) : h("div", { class: "muted" }, "None"),
-    h("div", { class: "devsub" }, `One card away (${near.length})`),
-    near.map((x) => h("div", { class: "combo near" },
-      h("div", null, x.pieces.filter((p) => p !== x.missing).map((p) => pieceChip(p)),
-        h("button", { class: "piece add" + (side.includes(x.missing) ? " side" : ""), onclick: () => openNameCard(x.missing, [[side.includes(x.missing) ? "In sideboard" : "Add to sideboard", () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(x.missing)) sb.picks.push(x.missing); saveSide(); }, true]]) }, "+ ", x.missing, x.owned ? h("small", null, " owned") : h("small", { class: "no" }, " not owned"))),
-      h("div", { class: "cline" }, h("span", { class: "devsub" }, x.makes), x.c.missing.length ? null : h("span", { class: "odd mid" }, "Rest assembled"))))];
+    h("div", { class: "quick" }, types.map((t) => h("button", { class: "cf tq" + (comboTypeOn.has(t) ? " on" : ""), onclick: () => flip(comboTypeOn, t) }, t))),
+    sorted.length ? h("div", { class: "cgrid" }, sorted.map(([card, rows]) => {
+      const folded = comboFold.has(card);
+      return [
+        h("button", { class: "cleft" + (ready(card) ? " have" : "") + (folded ? " folded" : ""), style: folded ? null : `grid-row:span ${rows.length}`, onclick: () => { folded ? comboFold.delete(card) : comboFold.add(card); render(); } }, h("span", { class: "fold" }, folded ? "▸" : "▾"), card, h("small", null, ` ${rows.length}`)),
+        folded ? null : rows.map((x) => [
+          h("button", { class: "cmid" + (x.full ? " full" : ""), onclick: () => openPieces(x.pieces, x.makes) }, ctype(x.makes), x.full ? chance(x) : null),
+          h("div", { class: "cright" }, x.others.map(other))])];
+    })) : h("div", { class: "muted" }, "No combos for this deck")];
 }
 // Strategy notes per deck: lines of play, sequences, combos to aim for.
 let strategy = (() => { try { return JSON.parse(localStorage.getItem("magicfish.strategy") || "{}") || {}; } catch (e) { return {}; } })();
@@ -1136,16 +1161,30 @@ function benchView() {
 }
 // ---- simulator: the 1,000-hand run for the deck as it is ----
 let simResult = null;
+let simOther = "";
+function simRows(name) { return withDeck(name, () => { const def = devDeck().def; return def ? { ...deckStats(def.cards), ...labRun(def.cards) } : null; }); }
 function simView() {
   const { def, name } = devDeck(); if (!def) return h("div", { class: "muted" }, "No deck data");
-  const r = simResult && simResult.deck === name ? simResult.rows : null;
-  return [r ? h("div", { class: "simgrid" }, Object.entries(r).map(([k, v]) => h("div", { class: "simcell" }, h("span", null, k), h("b", null, fmt(k, v))))) : h("div", { class: "muted" }, "Shuffle this deck 1,000 times and score the openings and first four turns"),
-    h("div", { class: "row acts" }, h("button", { class: "btn gold", onclick: () => { simResult = { deck: name, rows: { ...deckStats(def.cards), ...labRun(def.cards) } }; render(); } }, r ? "Run again" : "Run 1,000 hands"),
-      r ? h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(`Magic fish simulator — ${name} — 1,000 shuffles, on the play\n` + Object.entries(r).map(([k, v]) => `${k}: ${fmt(k, v)}`).join("\n")); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report") : null)];
+  // Opening the tab runs it; no extra tap.
+  if (!simResult || simResult.deck !== name) simResult = { deck: name, rows: simRows(name) };
+  if (simOther && (!simResult.other || simResult.other.deck !== simOther)) simResult.other = { deck: simOther, rows: simRows(simOther) };
+  if (!simOther) simResult.other = null;
+  const A = simResult.rows, B = simResult.other && simResult.other.rows;
+  const pick = h("select", { class: "deckpick", onchange: (e) => { simOther = e.target.value; render(); } },
+    h("option", { value: "" }, "Compare with another deck…"), DECKS.filter((d) => d.name !== name).map((d) => h("option", { value: d.name, selected: d.name === simOther }, d.name)));
+  const cells = Object.keys(A).map((k) => {
+    const a = A[k], b = B ? B[k] : null, d = B ? b - a : 0;
+    return h("div", { class: "simcell" + (B ? " two" : "") }, h("span", null, k), h("b", null, fmt(k, a)), B ? h("b", { class: "oth" }, fmt(k, b)) : null);
+  });
+  const report = () => `Magic fish simulator — 1,000 shuffles, on the play\n${name}${B ? " vs " + simOther : ""}\n` + Object.keys(A).map((k) => `${k}: ${fmt(k, A[k])}${B ? " | " + fmt(k, B[k]) : ""}`).join("\n");
+  return [pick, B ? h("div", { class: "simlegend" }, h("span", null, "■ " + name), h("span", { class: "oth" }, "■ " + simOther)) : null,
+    h("div", { class: "simgrid" + (B ? " one" : "") }, cells),
+    h("div", { class: "row acts" }, h("button", { class: "btn", onclick: () => { simResult = null; render(); } }, "Run again"),
+      h("button", { class: "btn gold", onclick: async () => { try { await navigator.clipboard.writeText(report()); toast("Report copied"); } catch (e) { toast("Could not copy"); } } }, "Copy report"))];
 }
 
 // Swap lab, the simulator, and the odds workbench take the whole table; the rest share it with the board.
-const devWide = () => devTab === "lab" || devTab === "sim" || (devTab === "odds" && devFilter.tags.size > 0);
+const devWide = () => devTab === "lab" || devTab === "sim" || devTab === "combos" || (devTab === "odds" && devFilter.tags.size > 0);
 function devPanel() {
   needColl();
   const tab = (k, label) => h("button", { class: "devtab" + (devTab === k ? " on" : ""), onclick: () => { devTab = k; render(); } }, label);
