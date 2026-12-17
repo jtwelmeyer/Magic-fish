@@ -283,6 +283,11 @@ function availableMana() {
   const pool = Object.values((playerById(me()) || {}).manaPool || {}).reduce((x, y) => x + y, 0);
   return new Set(acts.filter((a) => a.isManaAbility || a.producedMana).map((a) => a.cardId)).size + pool;
 }
+// Mana sources tapped / all your mana sources on the battlefield.
+function manaRatio() {
+  const src = battlefieldOf(me()).filter((c) => { const d = CARDS[c.identity.name] || {}; return (c.types || d.types || []).includes("Land") || /\{T\}[^.\n]*: Add /.test(d.oracleText || d.text || ""); });
+  return `${src.filter((c) => c.tapped).length}/${src.length}`;
+}
 function voteTally(name) { const d = votes[deckOf[cur.seat]] || {}; return d[name] || { up: 0, down: 0, waiting: 0 }; }
 function vote(c, dir) {
   const deck = deckOf[cur.seat] || "Unknown deck";
@@ -523,6 +528,12 @@ function drawerFace(pid, kind, key, side, cards, open, body) {
 // Drawers from the two sides never cover each other: a left drawer that meets an open drawer
 // from the right stops short of it and swipes instead.
 function fitDrawers() {
+  // iPhone Safari ignores aspect-ratio on a picture card whose height is a percentage, leaving a
+  // sliver; set each picture's width from its measured height.
+  for (const m of document.querySelectorAll(".drawer .mini.pic, .cslot .mini.pic")) {
+    m.style.width = ""; const ht = m.getBoundingClientRect().height;
+    if (ht > 0) m.style.width = Math.round(ht * 488 / 680) + "px";
+  }
   for (const halfEl of document.querySelectorAll(".half")) {
     const rights = [...halfEl.querySelectorAll(".rslot .dtile")].map((d) => d.getBoundingClientRect());
     for (const lane of halfEl.querySelectorAll(".lane")) {
@@ -653,8 +664,8 @@ function handStrip() {
   const hand = sortedHand();
   const n = hand.filter(canAct).length;
   return h("div", { class: "handstrip" + (n ? " can" : "") },
-    h("button", { class: "hs hand", onclick: openHandPanel }, h("b", null, `Hand (${hand.length})`), " ▴"),
-    h("button", { class: "hs mana", onclick: () => { const acts = cur.prompt && cur.prompt.input.type === "chooseAction" ? cur.prompt.input.actions : []; openMana(acts.filter((a) => a.type === "activateAbility" && a.isManaAbility), acts.filter((a) => a.type === "undoMana")); } }, "Mana ", h("b", null, availableMana())),
+    h("button", { class: "hs hand", onclick: openHandPanel }, h("b", null, `Hand ${n}/${hand.length}`), " ▴"),
+    h("button", { class: "hs mana", onclick: () => { const acts = cur.prompt && cur.prompt.input.type === "chooseAction" ? cur.prompt.input.actions : []; openMana(acts.filter((a) => a.type === "activateAbility" && a.isManaAbility), acts.filter((a) => a.type === "undoMana")); } }, "Mana ", h("b", null, manaRatio())),
     h("button", { class: "hs lib", onclick: () => openZone("library", me()) }, "Library ", h("b", null, zoneCount("library", me()))));
 }
 function openHandPanel() {
@@ -715,7 +726,7 @@ function renderTabs() {
   const passLabel = stack ? "Resolve" : !myTurn ? "Pass" : g.step === "main1" ? "Combat" : g.step === "main2" ? "End turn" : "Pass";
   return h("div", { class: cls }, where,
     stack ? null : h("button", { class: "btn" + (anything ? "" : " gold"), onclick: () => answer({ type: "pass", exhaustStack: false }) }, passLabel),
-    myTurn && !stack && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "cleanup", throughCombat: true } }) }, "End turn") : null,
+    myTurn && !stack && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "endOfTurn", throughCombat: true } }) }, "End turn") : null,
     manaActs.length || undo.length ? h("button", { class: "btn ghost", onclick: () => openMana(manaActs, undo) }, "Mana") : null);
 }
 function openMana(manaActs, undo) {
@@ -1844,7 +1855,7 @@ function renderDock() {
           s.showMana ? manaActs.map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) }, nameOf(a.cardId), " ", (a.producedMana || []).map((m) => h("span", { class: "pip " + m.color }, m.color)))) : null) : null,
         h("div", { class: "row" },
           h("button", { class: "btn" + (ready ? "" : " gold"), onclick: () => answer({ type: "pass", exhaustStack: false }) }, passLabel),
-          myTurn && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "cleanup", throughCombat: true } }) }, "End turn") : null,
+          myTurn && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "endOfTurn", throughCombat: true } }) }, "End turn") : null,
           manaActs.length && !s.showMana ? h("button", { class: "btn ghost", onclick: () => { s.showMana = true; render(); } }, "Tap for mana") : null));
     }
 
