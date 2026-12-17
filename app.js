@@ -657,6 +657,8 @@ function renderTable() {
   const stats = dev ? h("span", { class: "gstats" }, `Lands ${bf.filter((c) => (c.types || []).includes("Land")).length} · Perms ${bf.length} · Grave ${zoneCount("graveyard", mine)}`) : null;
   const phase = h("div", { class: "phasebar" + (busy ? " busy" : "") }, where, stats, h("span", { class: "life" }, `${(playerById(mine) || {}).life} life`));
   // Buttons sit closest to the battlefield; information below them.
+  // The swap lab is deck building, not play: it takes the bars below too.
+  if (dev && devTab === "lab") return [oppBar, stage, tabs];
   return [oppBar, stage, tabs, handStrip(), phase];
 }
 
@@ -1224,11 +1226,11 @@ function labRoles() {
   const { def } = devDeck(); const sw = swapOf();
   const cnt = (list, k) => list.filter((n) => hasRole(n, k)).length;
   const iv = (k, v, sym) => h("button", { class: "iv" + (Math.sign(intentOf(k)) === v ? (v > 0 ? " up" : " down") : ""), "aria-label": (v > 0 ? "Open a slot to add " : "Open a slot to cut ") + k, onclick: (e) => { e.stopPropagation(); setIntent(k, v); } }, sym, Math.sign(intentOf(k)) === v && intentOf(k) ? h("small", null, Math.abs(intentOf(k))) : null);
-  const table = (roles) => h("table", { class: "odds labroles" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "±"), h("th", null, "New"), h("th", null, "")),
+  const table = (roles) => h("table", { class: "odds labroles" }, h("tr", null, h("th", null, ""), h("th", null, "Now"), h("th", null, "")),
     roles.map(([k, label]) => {
       const A = cnt(def.cards, k), d = cnt(sw.in, k) - cnt(sw.out, k), want = Math.sign(intentOf(k));
       const cls = !d || !want ? "" : Math.sign(d) === want ? "up" : "down";
-      return h("tr", { class: (A || d ? "" : "none") + (want && !d ? " want" : "") }, h("td", null, label), h("td", null, A), h("td", { class: cls }, d ? (d > 0 ? "+" : "") + d : "0"), h("td", { class: cls }, A + d), h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼")));
+      return h("tr", { class: (A || d ? "" : "none") + (want && !d ? " want" : "") }, h("td", { class: "lbl" }, label), h("td", { class: cls }, A), h("td", { class: "ivs" }, iv(k, 1, "▲"), iv(k, -1, "▼")));
     }));
   return h("div", { class: "oddsgrid" }, table([...ROLE, ...ROLE3.slice(0, 2)]), table([...ROLE2, ...ROLE3.slice(2)]));
 }
