@@ -391,8 +391,8 @@ function whyNot(c) {
 }
 function openCard(c) {
   sheetKind = "sheet";
-  sheet = () => h("div", { class: "sheet" }, h("div", { class: "bigwrap" + (cur && isGoldfish() ? " dev" : "") }, bigCard(c), sideCol(c)),
-    h("div", { class: "sheetfoot" }, cardActions(c), h("button", { class: "btn", onclick: closeSheet }, "Close")));
+  sheet = () => h("div", { class: "sheet" }, h("div", { class: "sheethead" }, cardActions(c)), h("div", { class: "bigwrap" + (cur && isGoldfish() ? " dev" : "") }, bigCard(c), sideCol(c)),
+    h("div", { class: "sheetfoot" }, h("button", { class: "btn", onclick: closeSheet }, "Close")));
   render();
 }
 // A hand card shown as its picture (text tile when the picture is not available).
@@ -419,9 +419,10 @@ function openCarousel(getCards, i, isHand) {
     if (!cards.length) return h("div", { class: "sheet" }, h("button", { class: "btn", onclick: closeSheet }, "Close"));
     sheetIdx = Math.min(sheetIdx, cards.length - 1);
     return h("div", { class: "sheet", style: "padding-left:0;padding-right:0" },
+      h("div", { class: "sheethead", style: "padding:0 16px" }, cardActions(cards[sheetIdx])),
       h("div", { class: "carousel", id: "carousel", ontouchstart: swipeStart, ontouchend: swipeEnd },
         cards.map((c, i) => h("div", { class: "slide" }, h("div", { class: "bigwrap" + (cur && isGoldfish() ? " dev" : "") }, bigCard(c), sideCol(c)), isHand ? moveBar(c, i, cards.length) : null))),
-      h("div", { class: "sheetfoot" }, cardActions(cards[sheetIdx]), h("button", { class: "btn", onclick: closeSheet }, "Close")));
+      h("div", { class: "sheetfoot" }, h("button", { class: "btn", onclick: closeSheet }, "Close")));
   };
   render();
 }
@@ -808,10 +809,11 @@ function openNameCard(n, buttons = [], note = "") {
   const ci = cardInfo(n);
   sheetKind = "sheet";
   sheet = () => h("div", { class: "sheet" },
+    buttons.length ? h("div", { class: "sheethead" }, h("div", { class: "list" }, buttons.map(([label, fn, gold]) => h("button", { class: "btn" + (gold ? " gold" : ""), onclick: () => { fn(); closeSheet(); } }, label)))) : null,
     h("div", { class: "bigwrap" }, h("div", { class: "big" }, h("div", { class: "nm" }, h("span", null, n), h("span", null, mana(ci.mc || ""))), h("div", { class: "ty" }, ci.type), ci.text ? h("div", { class: "tx" }, mana(ci.text)) : null,
       artOk && ci.img ? h("img", { src: ci.img, alt: "" }) : null)),
     note ? h("div", { class: "infoline note" }, h("span", null, "Suggested: " + note)) : null,
-    h("div", { class: "sheetfoot" }, h("div", { class: "list" }, buttons.map(([label, fn, gold]) => h("button", { class: "btn" + (gold ? " gold" : ""), onclick: () => { fn(); closeSheet(); } }, label))), h("button", { class: "btn", onclick: closeSheet }, "Close")));
+    h("div", { class: "sheetfoot" }, h("button", { class: "btn", onclick: closeSheet }, "Close")));
   render();
 }
 // ---- sideboard and swaps (kept per deck on this phone) ----
@@ -1371,17 +1373,60 @@ const tagOpen = new Set();
 let userTags = (() => { try { return JSON.parse(localStorage.getItem("magicfish.tags") || "{}") || {}; } catch (e) { return {}; } })();
 const saveTags = () => { try { localStorage.setItem("magicfish.tags", JSON.stringify(userTags)); } catch (e) {} };
 const ROLE_TAG = { mill: "Mill", lifegain: "Life gain", etb: "ETB", ltb: "LTB", trigger: "Triggered", ramp: "Ramp", draw: "Card draw", tutor: "Tutor", removal: "Removal", protection: "Protection", storm: "Storm", gyhate: "Graveyard hate", recursion: "Recursion", buff: "Buff", interaction: "Interaction", hug: "Group hug", gc: "Game changer" };
-function slotGroups(c) {
-  const { name: deck, dt } = devDeck();
-  const n = c.identity.name, roles = dt.tags[n] || [];
+// ---- which tags a card shows ----
+// Every tag that exists for this deck (presets, roles, combo partners, your own tags and sub-tags),
+// and the ones switched on for this card. A card starts with the tags that fit it (no Cost on a
+// land); "Edit tags" switches any of them on or off and adds new ones.
+let cardTagSel = (() => { try { return JSON.parse(localStorage.getItem("magicfish.cardtags") || "{}") || {}; } catch (e) { return {}; } })();
+const saveCardTags = () => { try { localStorage.setItem("magicfish.cardtags", JSON.stringify(cardTagSel)); } catch (e) {} };
+function allTags(c) {
+  const { name: deck, dt } = devDeck(); const n = c.identity.name;
   const groups = [["Cost", []], ["Color balance", []]];
-  for (const r of roles) if (ROLE_TAG[r]) groups.push([ROLE_TAG[r], []]);
-  const partners = [...new Set(dt.combos.filter((x) => x.pieces.includes(n)).flatMap((x) => x.pieces).filter((p) => p !== n))];
-  if (partners.length) groups.push(["Combo piece", partners]);
+  for (const label of Object.values(ROLE_TAG)) groups.push([label, []]);
+  const partners = [...new Set([...dt.combos, ...(dt.near || [])].filter((x) => x.pieces.includes(n)).flatMap((x) => x.pieces).filter((p) => p !== n))];
+  groups.push(["Combo piece", partners]);
   const mine = userTags[deck] || {};
   groups.push(["Theme", mine.Theme || []]);
   for (const [g, subs] of Object.entries(mine)) if (!groups.some(([x]) => x === g)) groups.push([g, subs]);
   return groups;
+}
+function defaultTags(c) {
+  const { dt } = devDeck(); const n = c.identity.name; const roles = dt.tags[n] || [];
+  const on = [];
+  if (!isLand(c)) on.push("Cost");
+  on.push("Color balance");
+  for (const r of roles) if (ROLE_TAG[r]) on.push(ROLE_TAG[r]);
+  if (roles.includes("combo")) on.push("Combo piece");
+  return on;
+}
+function tagsOn(c) { const k = devDeck().name + "|" + c.identity.name; return cardTagSel[k] || defaultTags(c); }
+function setTagOn(c, key, on) {
+  const k = devDeck().name + "|" + c.identity.name;
+  const cur0 = tagsOn(c).slice(); const i = cur0.indexOf(key);
+  if (on && i < 0) cur0.push(key); if (!on && i >= 0) cur0.splice(i, 1);
+  cardTagSel[k] = cur0; saveCardTags();
+}
+function openTagEditor(c, back) {
+  const deck = devDeck().name;
+  const addNew = (group) => {
+    const label = prompt(group ? `New sub-tag under ${group}` : "New tag"); if (!label || !label.trim()) return;
+    const mine = (userTags[deck] = userTags[deck] || {}); const l = label.trim();
+    if (group) { (mine[group] = mine[group] || []).includes(l) || mine[group].push(l); setTagOn(c, group + "/" + l, true); }
+    else { mine[l] = mine[l] || []; setTagOn(c, l, true); }
+    saveTags(); render();
+  };
+  sheetKind = "sheet";
+  sheet = () => {
+    const on = new Set(tagsOn(c));
+    const row = (key, label, sub) => h("button", { class: "tedit" + (sub ? " sub" : "") + (on.has(key) ? " on" : ""), onclick: () => { setTagOn(c, key, !on.has(key)); render(); } }, h("span", { class: "tick" }, on.has(key) ? "✓" : ""), label);
+    const canSub = (g) => !["Cost", "Color balance", ...Object.values(ROLE_TAG)].includes(g);
+    return h("div", { class: "sheet" },
+      h("div", { class: "row" }, h("button", { class: "btn gold", onclick: () => { sheet = back; render(); } }, "Done")),
+      h("div", { class: "infoline" }, h("span", null, "Tags · " + c.identity.name), h("span", null, on.size + " on")),
+      h("div", { class: "tlist" }, allTags(c).map(([g, subs]) => [row(g, g, false), subs.map((s) => row(g + "/" + s, s, true)), canSub(g) ? h("button", { class: "tedit sub add", onclick: () => addNew(g) }, "+ Sub-tag") : null]),
+        h("button", { class: "tedit add", onclick: () => addNew(null) }, "+ New tag")));
+  };
+  render();
 }
 function tagVote(c, dir) {
   const boothTag = bt(c);
@@ -1477,6 +1522,7 @@ function colorLine(c, g) {
   return null;
 }
 function slotPanel(c) {
+  if (bt(c) !== "Overall" && !tagsOn(c).includes(bt(c))) boothMap[c.id] = "Overall";
   const boothTag = bt(c);
   const t = voteTally(c.identity.name);
   const tv = boothTag === "Overall" ? t : (t.tags && t.tags[boothTag]) || { up: 0, down: 0 };
@@ -1488,15 +1534,8 @@ function slotPanel(c) {
     h("div", { class: "booth" }, boothTag.replace("/", " · ")),
     h("button", { class: "btn vb" + (mine && mine.dir === "down" ? " on" : ""), "aria-label": "Vote down", onclick: () => tagVote(c, "down") }, "▼ ", tv.down),
     slotFeedback(c),
-    h("div", { class: "taghead" }, h("b", null, "Tags"), h("button", { class: "tagadd", "aria-label": "Add tag", onclick: () => addTag(c, null) }, "+")),
-    slotGroups(c).map(([g, subs]) => {
-      const canSub = !["Cost", "Color balance", "Combo piece", ...Object.values(ROLE_TAG)].includes(g);
-      const open = tagOpen.has(g);
-      return h("div", { class: "taggroup" },
-        h("div", { class: "tagrow" }, tagBtn(g, g),
-          subs.length || canSub ? h("button", { class: "tagexp", "aria-label": open ? "Collapse" : "Expand", onclick: () => { open ? tagOpen.delete(g) : tagOpen.add(g); render(); } }, open ? "▾" : "‹") : null),
-        open ? h("div", { class: "subs" }, subs.map((s) => tagBtn(g + "/" + s, s, "sub")), canSub ? h("button", { class: "tagb sub add", onclick: () => addTag(c, g) }, "+ sub-tag") : null) : null);
-    }));
+    h("div", { class: "taghead" }, h("b", null, "Tags"), h("button", { class: "tagedit", onclick: () => openTagEditor(c, sheet) }, "✎ Edit")),
+    tagsOn(c).map((key) => tagBtn(key, key.replace("/", " · "), key.includes("/") ? "sub" : "")));
 }
 const sideCol = (c) => (cur && isGoldfish() ? slotPanel(c) : voteBar(c));
 
@@ -1582,8 +1621,8 @@ function openCombatCard(c) {
       if (can.length) btns.push(h("button", { class: "btn gold", onclick: () => slideAway(() => { if (can.length === 1) s.by[c.id] = can[0].attackerId; else s.pending = c.id; }) }, c.id in s.by ? "Block another" : "Block"));
       if (c.id in s.by) btns.push(h("button", { class: "btn", onclick: () => { delete s.by[c.id]; closeSheet(); } }, "Don't block"));
     }
-    return h("div", { class: "sheet" }, h("div", { class: "bigwrap" + (cur && isGoldfish() ? " dev" : "") }, bigCard(c), sideCol(c)),
-      h("div", { class: "sheetfoot" }, btns.length ? h("div", { class: "list" }, btns) : null, h("button", { class: "btn", onclick: closeSheet }, "Close")));
+    return h("div", { class: "sheet" }, h("div", { class: "sheethead" }, btns.length ? h("div", { class: "list" }, btns) : null), h("div", { class: "bigwrap" + (cur && isGoldfish() ? " dev" : "") }, bigCard(c), sideCol(c)),
+      h("div", { class: "sheetfoot" }, h("button", { class: "btn", onclick: closeSheet }, "Close")));
   };
   render();
 }
