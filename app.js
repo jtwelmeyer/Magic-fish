@@ -1060,13 +1060,36 @@ function combosView() {
 // Strategy notes per deck: lines of play, sequences, combos to aim for.
 let strategy = (() => { try { return JSON.parse(localStorage.getItem("magicfish.strategy") || "{}") || {}; } catch (e) { return {}; } })();
 const saveStrategy = () => { try { localStorage.setItem("magicfish.strategy", JSON.stringify(strategy)); } catch (e) {} };
+// Strategy: the deck on the left, every tag on the right. Pick a card then tap tags, or pick a
+// tag then tap cards. With a tag picked, cards already holding it rise to the top.
+let stratCard = null, stratTag = null;
+const asCard = (n) => ({ identity: { name: n }, types: (CARDS[n] || {}).types || [] });
 function strategyView() {
-  const { name, dt } = devDeck();
-  const box = h("textarea", { class: "strategy", placeholder: "", oninput: (e) => { strategy[name] = e.target.value; saveStrategy(); } });
-  box.value = strategy[name] || "";
-  const add = (t) => { strategy[name] = ((strategy[name] || "").trim() + "\n" + t).trim() + "\n"; saveStrategy(); render(); };
-  const lines = [...dt.combos, ...(dt.near || []).slice(0, 8)].map((x) => x.pieces.join(" + ") + " → " + x.makes);
-  return [box, h("div", { class: "devsub" }, "Add a combo line"), h("div", { class: "chips" }, lines.map((l) => h("button", { class: "chip", onclick: () => add(l) }, l)))];
+  const { name, def } = devDeck();
+  if (!def) return h("div", { class: "muted" }, "—");
+  const names = [...new Set([...(def.commanders || []), ...def.cards])];
+  const has = (n, k) => tagsOn(asCard(n)).includes(k);
+  const flip = (n, k) => { setTagOn(asCard(n), k, !has(n, k)); render(); };
+  let order = names;
+  if (stratTag) order = [...names.filter((n) => has(n, stratTag)), ...names.filter((n) => !has(n, stratTag))];
+  const tags = allTags(asCard("")).flatMap(([g, subs]) => [g, ...subs.map((s) => g + "/" + s)]);
+  for (const n of names) for (const k of tagsOn(asCard(n))) if (!tags.includes(k)) tags.push(k);
+  const count = (k) => names.filter((n) => has(n, k)).length;
+  const addNew = () => {
+    const label = prompt("New tag"); if (!label || !label.trim()) return;
+    const l = label.trim(); const mine = (userTags[name] = userTags[name] || {}); mine[l] = mine[l] || []; saveTags();
+    if (stratCard) setTagOn(asCard(stratCard), l, true); else stratTag = l;
+    render();
+  };
+  const rows = order.map((n) => h("div", { class: "srow" + (stratCard === n ? " sel" : "") + (stratTag && has(n, stratTag) ? " hit" : "") },
+    nameTile(n, () => { if (stratTag) flip(n, stratTag); else { stratCard = stratCard === n ? null : n; render(); } }),
+    h("div", { class: "stags" }, tagsOn(asCard(n)).map((k) => h("button", { class: "stag" + (k === stratTag ? " on" : ""), onclick: () => flip(n, k) }, k.replace("/", " · "))))));
+  const list = h("div", { class: "stlist" }, tags.map((k) => h("button", {
+    class: "stt" + (k === stratTag ? " on" : "") + (stratCard && has(stratCard, k) ? " has" : "") + (k.includes("/") ? " sub" : ""),
+    onclick: () => { if (stratCard) flip(stratCard, k); else { stratTag = stratTag === k ? null : k; render(); } },
+  }, h("span", null, k.includes("/") ? k.split("/")[1] : k), h("b", null, count(k)))),
+    h("button", { class: "stt add", onclick: addNew }, "+ New tag"));
+  return h("div", { class: "strat" }, h("div", { class: "scards" }, rows), list);
 }
 
 // ---- one search box, Scryfall-style ----
@@ -1337,7 +1360,7 @@ function simView() {
 }
 
 // Swap lab, the simulator, and the odds workbench take the whole table; the rest share it with the board.
-const devWide = () => devTab === "lab" || devTab === "sim" || devTab === "combos" || (devTab === "odds" && devFilter.tags.size > 0);
+const devWide = () => devTab === "strategy" || devTab === "lab" || devTab === "sim" || devTab === "combos" || (devTab === "odds" && devFilter.tags.size > 0);
 function devPanel() {
   needColl();
   const tab = (k, label) => h("button", { class: "devtab" + (devTab === k ? " on" : ""), onclick: () => { devTab = k; render(); } }, label);
