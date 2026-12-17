@@ -391,6 +391,19 @@ table.labroles{align-self:start;height:auto}
 @keyframes drawpulse{0%,100%{box-shadow:0 0 0 0 rgba(232,182,80,.6)}50%{box-shadow:0 0 0 6px rgba(232,182,80,0)}}
 @keyframes arrive{0%{transform:translateY(60%) scale(.85);opacity:0}100%{transform:none;opacity:1}}
 .art.fresh,.artfb.fresh{animation:arrive .55s cubic-bezier(.2,.8,.2,1) both;outline:3px solid var(--pick);outline-offset:2px}
+table.odds td.hits{color:#8bd450;font-weight:700}
+.ctree{display:flex;flex-direction:column;gap:4px}
+.cl1,.cl2,.cl3{display:flex;align-items:center;gap:6px;font:inherit;color:var(--ink);text-align:left;border-radius:8px;min-height:36px}
+.cl1{width:100%;font-weight:700;font-size:14.5px;background:var(--felt-3);border:1.5px solid #34503f;padding:6px 8px;margin-top:4px}
+.cl1.have{border-color:var(--gold)}
+.cl2{margin-left:18px;width:calc(100% - 18px);font-size:13.5px;background:transparent;border:1.5px solid #34503f;padding:4px 8px}
+.cl3{margin-left:36px;width:calc(100% - 36px);font-size:13px;background:transparent;border:1px dashed #5d7466;padding:4px 8px;justify-content:space-between}
+.cl3.full{border-style:solid;border-color:#8bd450}
+.cl1 .cn,.cl2 .cn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cl1 small,.cl2 small{color:var(--muted);font-weight:400}
+.ctree .fold{display:inline-block;width:14px;color:var(--gold)}
+.cps{display:flex;flex-wrap:wrap;gap:3px;min-width:0}
+.piecegrid{grid-template-columns:1fr 1fr!important}
 </style>
 </head>
 <body>
