@@ -133,9 +133,12 @@ function buildDeck(def, name) {
 async function startGame() {
   const chosen = setup.seats.map((s) => ({ def: DECKS.find((d) => d.name === s.deck) || DECKS[0], mode: s.mode }));
   if (!chosen.some((c) => c.mode === "human")) { toast("Set at least one seat to “You”."); return; }
-  if (chosen.length === 1) chosen.push({ def: chosen[0].def, mode: "passive", dummy: true });
+  // A goldfish game sits you with two idle seats: three players makes it a multiplayer game, so
+  // Commander's multiplayer rules apply — the first mulligan is free and nobody skips their
+  // first draw (CR 103.5c, 103.8c).
+  if (chosen.length === 1) chosen.push({ def: chosen[0].def, mode: "passive", dummy: true }, { def: chosen[0].def, mode: "passive", dummy: true, n: 2 });
   const names = [];
-  chosen.forEach((c) => { let n = c.dummy ? "Goldfish" : c.def.name; let k = 2; while (names.includes(n)) n = `${c.def.name} (${k++})`; names.push(n); });
+  chosen.forEach((c) => { let n = c.dummy ? "Goldfish" + (c.n ? " " + c.n : "") : c.def.name; let k = 2; while (names.includes(n)) n = `${c.def.name} (${k++})`; names.push(n); });
   let prog = { text: "Loading the rules engine…", value: 0 };
   const show = () => { app.replaceChildren(renderSetup(prog)); };
   onProgress = (m) => {
@@ -268,7 +271,9 @@ function trackDraw() {
   if (drawFor !== game) { drawFor = game; drawSt = {}; }
   const pid = me(), ids = zoneCards("hand", pid).map((c) => c.id);
   let st = drawSt[pid];
-  if (!st) st = drawSt[pid] = { seen: new Set(ids), key: g.turn, pending: [] };
+  const opening = cur.prompt && /^mulligan/.test(cur.prompt.input.type);
+  if (!st) st = drawSt[pid] = { seen: new Set(ids), key: opening ? 0 : g.turn, pending: [] };
+  else if (opening) st.key = 0; // the kept hand is not a draw; turn 1's draw is
   else if (g.activePlayerId === pid && g.turn !== st.key && !/^(untap|upkeep|beginning)/i.test(g.step || "")) {
     st.key = g.turn;
     const nu = ids.filter((id) => !st.seen.has(id));
@@ -848,7 +853,7 @@ function renderPanel() {
 let DEVTAGS = {};
 let devTab = "odds";
 let labResult = null;
-const isGoldfish = () => modes.length === 2 && modes.filter((m) => m === "human").length === 1 && modes.includes("passive");
+const isGoldfish = () => modes.length >= 2 && modes.filter((m) => m === "human").length === 1 && modes.every((m) => m === "human" || m === "passive");
 let deckCtxName = null; // set briefly to score another deck with the same tools
 function withDeck(name, fn) { const prev = deckCtxName; deckCtxName = name; try { return fn(); } finally { deckCtxName = prev; } }
 function devDeck() { const name = deckCtxName || deckOf[cur.seat]; return { name, def: DECKS.find((d) => d.name === name), dt: DEVTAGS[name] || { tags: {}, combos: [] } }; }
@@ -959,7 +964,7 @@ function labRun(list, N = 1000) {
     const hand = d.slice(0, 7); let next = 7, lands = 0, ramp = 0, gy = 0, cmdT = 0;
     const ol = hand.filter((n) => has(n, "land")).length; s.open += ol; if (ol >= 2 && ol <= 5) s.keep++;
     for (let t = 1; t <= 10; t++) {
-      if (t > 1 && next < d.length) hand.push(d[next++]);
+      if (next < d.length) hand.push(d[next++]); // multiplayer Commander: everyone draws on turn 1
       const li = hand.findIndex((n) => has(n, "land")); if (li >= 0) { hand.splice(li, 1); lands++; if (t >= 2 && t <= 4) s.drop[t - 1]++; }
       let mana = lands + ramp;
       for (let x = hand.length - 1; x >= 0; x--) if (has(hand[x], "ramp") && cardInfo(hand[x]).cmc <= mana) { mana -= cardInfo(hand[x]).cmc; ramp++; const n = hand.splice(x, 1)[0]; gy += isGy(n) ? 1 : 0; gy += millOf(n); }
