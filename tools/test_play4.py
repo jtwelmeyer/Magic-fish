@@ -98,6 +98,8 @@ with sync_playwright() as p:
             c = pg.query_selector(':is(.dock,.actionbar) button:text-is("Cancel")')
             if c: c.click(); continue
             trail.append("STUCK " + pg.inner_text(".dock")[:200]); break
+        if pg.query_selector(".hs.lib.draw"):
+            pg.click(".hs.lib.draw"); pg.wait_for_selector(".handsheet"); pg.wait_for_timeout(200); pg.click('.sheet button:text-is("Close")'); pg.wait_for_timeout(200)
         # action tabs: maybe cast something from hand
         if pg.query_selector(".handstrip.can") and random.random() < 0.9:
             pg.click(".handstrip .hs.hand"); pg.wait_for_selector(".handsheet")
@@ -109,19 +111,19 @@ with sync_playwright() as p:
             pick = (lands or can)[0]
             pick.click(); pg.wait_for_selector(".carousel"); pg.wait_for_timeout(300)
             vis = pg.evaluate("() => { const c = document.getElementById('carousel'); return Math.round(c.scrollLeft / c.clientWidth); }")
-            g = pg.query_selector(".sheetfoot .btn.gold")
+            g = pg.query_selector(".sheethead .btn.gold")
             if g: g.click(); pg.wait_for_timeout(350); continue
             pg.click('.sheet button:text-is("Close")')
         if "table" not in shots and len(pg.query_selector_all(".half.mine .mini")) >= 6:
             shots.add("table"); pg.screenshot(path=out + "/2 Table.png")
             m = pg.query_selector(".half.mine .mini")
-            m.click(); pg.wait_for_selector(".carousel"); pg.wait_for_timeout(300); pg.screenshot(path=out + "/5 Battlefield card.png")
+            bx = m.bounding_box(); pg.mouse.move(bx["x"] + 10, bx["y"] + 10); pg.mouse.down(); pg.wait_for_timeout(650); pg.mouse.up(); pg.wait_for_selector(".carousel"); pg.wait_for_timeout(300); pg.screenshot(path=out + "/5 Battlefield card.png")
             pg.click('.sheet button:text-is("Close")')
         sb = pg.query_selector(".stackbox .btn.gold")
         if sb:
             if "stack" not in shots: shots.add("stack"); pg.screenshot(path=out + "/7 Stack.png")
             sb.click(); continue
-        bs = pg.query_selector_all(".tabs .btn")
+        bs = pg.query_selector_all(".tabs .btn:not(.handbtn)")
         if not bs:
             trail.append("NOBTN " + pg.inner_text(".tabs").replace("\n", " ") + " | stage: " + pg.inner_text(".stage")[-200:].replace("\n", " ")); pg.screenshot(path=out + "/9 nobtn.png"); break
         bs[0].click()

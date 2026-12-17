@@ -259,8 +259,34 @@ function handCmp(x, y) {
   const a = k(x), b = k(y);
   return a[0] - b[0] || a[1] - b[1] || x.identity.name.localeCompare(y.identity.name);
 }
+// Your turn's draw waits face down on the library until you tap it; then the hand opens and the
+// new card slides in.
+let drawFor = null, drawSt = {}, drawPending = [], freshIds = new Set();
+function trackDraw() {
+  const g = gv(); if (!g) return;
+  const game = saved && saved.start; // one per game (cur is replaced on every answer)
+  if (drawFor !== game) { drawFor = game; drawSt = {}; }
+  const pid = me(), ids = zoneCards("hand", pid).map((c) => c.id);
+  let st = drawSt[pid];
+  if (!st) st = drawSt[pid] = { seen: new Set(ids), key: g.turn, pending: [] };
+  else if (g.activePlayerId === pid && g.turn !== st.key && !/^(untap|upkeep|beginning)/i.test(g.step || "")) {
+    st.key = g.turn;
+    const nu = ids.filter((id) => !st.seen.has(id));
+    if (nu.length) st.pending = nu;
+  }
+  st.pending = st.pending.filter((id) => ids.includes(id));
+  st.seen = new Set(ids.filter((id) => !st.pending.includes(id)));
+  drawPending = st.pending;
+}
+function drawCard() {
+  if (!drawPending.length) return;
+  freshIds = new Set(drawPending); drawPending = []; if (drawSt[me()]) drawSt[me()].pending = [];
+  openHandPanel();
+  setTimeout(() => { freshIds = new Set(); }, 1500);
+}
 function sortedHand() {
-  const hand = zoneCards("hand", me()).filter((c) => c.visibility !== "hidden");
+  trackDraw();
+  const hand = zoneCards("hand", me()).filter((c) => c.visibility !== "hidden" && !drawPending.includes(c.id));
   const byId = new Map(hand.map((c) => [c.id, c]));
   handOrder = handOrder.filter((id) => byId.has(id));
   for (const c of hand.filter((c) => !handOrder.includes(c.id)).sort(handCmp)) {
@@ -369,7 +395,7 @@ function bigCard(c, o = {}) {
     img);
 }
 function cardActions(c) {
-  const acts = actionsFor(c.id).filter((a) => !cantPay.has(a.cardId + ":" + gv().turn + ":" + gv().step));
+  const acts = cur.prompt && cur.prompt.input.type === "payManaCost" ? tapActs(c) : actionsFor(c.id).filter((a) => !cantPay.has(a.cardId + ":" + gv().turn + ":" + gv().step));
   if (acts.length) return h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => slideAway(() => answer({ type: "act", actionId: a.id }, actionLabel(a))) }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null)));
   // Nothing offered: show the button anyway, greyed, with the reason, so it is clear why.
   const inHand = zoneCards("hand", me()).some((x) => x.id === c.id);
@@ -408,7 +434,7 @@ function artTile(c, onclick, extra = "") {
     return h("button", { class: cls, onclick, "aria-label": c.identity.name, "data-type": (c.types || []).join(" ") }, h("img", { src: def.uris.normal, alt: c.identity.name, loading: "lazy", onerror: (e) => { e.target.replaceWith(h("span", { class: "artname" }, c.identity.name)); } }));
   return h("div", { class: "artfb " + extra }, tile(c, { full: true, hand: true, onclick }));
 }
-const artGrid = (cards, onclick) => h("div", { class: "artgrid" }, cards.map((c, i) => artTile(c, () => onclick(i))));
+const artGrid = (cards, onclick) => h("div", { class: "artgrid" }, cards.map((c, i) => artTile(c, () => onclick(i), freshIds.has(c.id) ? "fresh" : "")));
 // Cards open in a sideways carousel: swipe to the next card in the same hand or group.
 function openHand(i) { openCarousel(() => sortedHand(), i, true); }
 function openGroup(pid, key, i) { openCarousel(() => groupCards(pid, key), i, false); }
@@ -492,10 +518,40 @@ let panelHidden = false; // the choice panel can be tucked away to look at the b
 let panelFor = -1;
 
 function groupCards(pid, key) { return battlefieldOf(pid).filter(GROUPS[key].test); }
+// What tapping a battlefield card does: its mana and other abilities now, or, while paying a
+// cost, the ways it can pay; a card you already tapped for mana untaps (undo).
+function tapActs(c) {
+  const p = cur.prompt; if (!p || p.decidingPlayerId !== me()) return [];
+  const t = p.input.type;
+  if (t === "payManaCost") return p.input.actions.filter((a) => a.cardId === c.id);
+  if (t !== "chooseAction") return [];
+  return p.input.actions.filter((a) => a.cardId === c.id && a.type !== "cast" && !cantPay.has(a.cardId + ":" + gv().turn + ":" + gv().step));
+}
+function bfTap(c, open) {
+  if (pickTap(c)) return;
+  const acts = tapActs(c);
+  const undo = acts.filter((a) => a.type === "undoMana");
+  const go = c.tapped && undo.length ? undo : acts.filter((a) => a.type !== "undoMana");
+  if (go.length === 1) return answer({ type: "act", actionId: go[0].id }, actionLabel(go[0]));
+  if (go.length > 1) return open();
+  const el = document.querySelector(`.mini[data-id="${c.id}"]`);
+  if (el) { el.classList.remove("nudge"); void el.offsetWidth; el.classList.add("nudge"); }
+}
+// Press and hold a card to see it large.
+function holdable(el, onHold) {
+  let t = null, x = 0, y = 0, held = false;
+  const stop = () => { clearTimeout(t); t = null; };
+  el.addEventListener("pointerdown", (e) => { held = false; x = e.clientX; y = e.clientY; stop(); t = setTimeout(() => { held = true; t = null; if (navigator.vibrate) navigator.vibrate(10); onHold(); }, 450); });
+  el.addEventListener("pointermove", (e) => { if (t && Math.hypot(e.clientX - x, e.clientY - y) > 10) stop(); });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(ev, stop);
+  el.addEventListener("click", (e) => { if (held) { e.stopImmediatePropagation(); e.preventDefault(); held = false; } }, true);
+  el.addEventListener("contextmenu", (e) => e.preventDefault());
+  return el;
+}
 function canAct(c) { return actionsFor(c.id).some((x) => isReal(x) && !cantPay.has(x.cardId + ":" + gv().turn + ":" + gv().step)); }
 
 function mini(c, onclick, extra = {}) {
-  const cls = ["mini", colorClass(c), c.tapped ? "tapped" : "", c.summoningSick && (c.types || []).includes("Creature") && !extra.cls ? "sick" : "", canAct(c) ? "can" : "", extra.cls || ""].join(" ");
+  const cls = ["mini", colorClass(c), c.tapped ? "tapped" : "", c.summoningSick && (c.types || []).includes("Creature") && !extra.cls ? "sick" : "", canAct(c) || (!c.tapped && cur.prompt && cur.prompt.input.type === "payManaCost" && tapActs(c).length) ? "can" : "", extra.cls || ""].join(" ");
   const tags = [];
   if (c.tapped) tags.push(h("span", { class: "tag" }, "Tapped"));
   if (c.isAttacking) tags.push(h("span", { class: "tag atk" }, "Attacking"));
@@ -503,12 +559,13 @@ function mini(c, onclick, extra = {}) {
   for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
   const def = CARDS[c.identity.name];
   const pic = artOk && def && def.uris && def.uris.normal;
-  return h("button", { class: cls + (pic ? " pic" : ""), onclick, style: extra.color ? "--cc:" + extra.color : null, "aria-label": c.identity.name },
+  const el = h("button", { class: cls + (pic ? " pic" : ""), onclick, "data-id": c.id, style: extra.color ? "--cc:" + extra.color : null, "aria-label": c.identity.name },
     pic ? h("img", { src: def.uris.normal, alt: "", loading: "lazy", onerror: (e) => { e.target.closest(".mini").classList.remove("pic"); e.target.remove(); } }) : null,
     h("span", { class: "nm" }, c.identity.name),
     tags.length ? h("span", { class: "tags" }, tags) : null,
     c.power != null ? h("span", { class: "pt" }, `${c.power}/${c.toughness}`) : null,
     makesRow(c));
+  return extra.hold ? holdable(el, extra.hold) : el;
 }
 
 // Card groups sit in drawers that slide out from their tab and fold back in. Open by default.
@@ -561,7 +618,7 @@ function half(pid, mirrored) {
     if (ci && (k === "crea" || cards.some((c) => ci.members.includes(c.id) || ci.targetable.has(c.id)))) return combatRow(pid, k, cards, ci, mirrored);
     const open = !drawerShut.has(drawerKey(pid, "group", k)) || cards.some((c) => pickCls(c).cls);
     return h("div", { class: "lane", id: `row-${pid}-${k}` },
-      drawerFace(pid, "group", k, "L", cards, open, cards.map((c, i) => mini(c, () => pickTap(c) || openGroup(pid, k, i), pickCls(c)))));
+      drawerFace(pid, "group", k, "L", cards, open, cards.map((c, i) => mini(c, () => bfTap(c, () => openGroup(pid, k, i)), { ...pickCls(c), hold: () => openGroup(pid, k, i) }))));
   }));
   // Graveyard, exile and command zone drawers slide out leftward from their own tabs.
   const rdrawers = h("div", { class: "rdrawers" }, zones.map((z) => {
@@ -653,6 +710,7 @@ function renderTable() {
   }
   tabs.classList.add("actionbar");
   tabs.prepend(...moved);
+  if (!(dev && devWide())) tabs.prepend(h("button", { class: "btn handbtn", onclick: openHandPanel, "aria-label": "Hand" }, "✋ ", h("b", null, sortedHand().length)));
   const bf = battlefieldOf(mine);
   const stats = dev ? h("span", { class: "gstats" }, `Lands ${bf.filter((c) => (c.types || []).includes("Land")).length} · Perms ${bf.length} · Grave ${zoneCount("graveyard", mine)}`) : null;
   const phase = h("div", { class: "phasebar" + (busy ? " busy" : "") }, where, stats, h("span", { class: "life" }, `${(playerById(mine) || {}).life} life`));
@@ -667,8 +725,9 @@ function handStrip() {
   const n = hand.filter(canAct).length;
   return h("div", { class: "handstrip" + (n ? " can" : "") },
     h("button", { class: "hs hand", onclick: openHandPanel }, h("b", null, `Hand ${n}/${hand.length}`), " ▴"),
-    h("button", { class: "hs mana", onclick: () => { const acts = cur.prompt && cur.prompt.input.type === "chooseAction" ? cur.prompt.input.actions : []; openMana(acts.filter((a) => a.type === "activateAbility" && a.isManaAbility), acts.filter((a) => a.type === "undoMana")); } }, "Mana ", h("b", null, manaRatio())),
-    h("button", { class: "hs lib", onclick: () => openZone("library", me()) }, "Library ", h("b", null, zoneCount("library", me()))));
+    h("div", { class: "hs mana" }, "Mana ", h("b", null, manaRatio())),
+    drawPending.length ? h("button", { class: "hs lib draw", onclick: drawCard }, "Draw ", h("b", null, drawPending.length))
+      : h("button", { class: "hs lib", onclick: () => openZone("library", me()) }, "Library ", h("b", null, zoneCount("library", me()))));
 }
 function openHandPanel() {
   sheetKind = "hand";
@@ -728,8 +787,7 @@ function renderTabs() {
   const passLabel = stack ? "Resolve" : !myTurn ? "Pass" : g.step === "main1" ? "Combat" : g.step === "main2" ? "End turn" : "Pass";
   return h("div", { class: cls }, where,
     stack ? null : h("button", { class: "btn" + (anything ? "" : " gold"), onclick: () => answer({ type: "pass", exhaustStack: false }) }, passLabel),
-    myTurn && !stack && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "endOfTurn", throughCombat: true } }) }, "End turn") : null,
-    manaActs.length || undo.length ? h("button", { class: "btn ghost", onclick: () => openMana(manaActs, undo) }, "Mana") : null);
+    myTurn && !stack && g.step !== "main2" ? h("button", { class: "btn", onclick: () => answer({ type: "pass", exhaustStack: false, until: { playerId: me(), phase: "endOfTurn", throughCombat: true } }) }, "End turn") : null);
 }
 function openMana(manaActs, undo) {
   sheetKind = "sheet";
@@ -1894,7 +1952,7 @@ function renderDock() {
           h("button", { class: "btn gold", onclick: () => { payTried = inp.cardId + ":" + gv().turn; answer({ type: "pay", auto: true }); } }, "Pay automatically"),
           inp.canConfirmFromPool ? h("button", { class: "btn", onclick: () => answer({ type: "pay", auto: false }) }, "Pay from mana pool") : null,
           h("button", { class: "btn danger", onclick: () => { payTried = null; answer({ type: "cancel" }); } }, "Cancel")),
-        h("div", { class: "acts" }, sources.map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) },
+        h("div", { class: "acts" }, sources.filter((a) => a.type === "payLife" || !a.cardId).map((a) => h("button", { class: "btn", onclick: () => answer({ type: "act", actionId: a.id }) },
           a.type === "undoMana" ? "Undo " + nameOf(a.cardId) : a.type === "payLife" ? `Pay ${a.amount} life` : a.type === "useResource" || a.type === "releaseResource" ? `${a.type === "useResource" ? "Use" : "Release"} ${a.resource}: ${nameOf(a.cardId)}` : [nameOf(a.cardId), " ", (a.producedMana || []).map((m) => h("span", { class: "pip " + m.color }, m.color))]))));
     }
 
