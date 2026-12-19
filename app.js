@@ -130,6 +130,29 @@ function buildDeck(def, name) {
   return { name, format: "commander", cards: def.cards.map(get).filter(Boolean), sideboard: [], commanders: def.commanders.map(get).filter(Boolean) };
 }
 
+// Free first mulligan in 1v1 bot games. The engine only gives it with 3+ players (CR 103.5c), so
+// the app deals the table again on a new shuffle with the same player going first; your next
+// mulligan then costs a card as usual. Only when you are the one human (no one else saw a hand).
+const freeMullDue = () => saved && !saved.freeMull && modes.length === 2 && modes.includes("bot") && modes.filter((m) => m === "human").length === 1 && !(cur.prompt.input.mulliganCount > 0);
+async function freeMulligan() {
+  const st = saved.start, first = gv().activePlayerId;
+  busy = true; render();
+  try {
+    const decks = st.deckNames.map((n, i) => buildDeck(DECKS.find((d) => d.name === n), st.names[i]));
+    let res = null, seed = st.seed;
+    for (let k = 0; k < 30; k++) {
+      seed = Math.floor(Math.random() * 2000000000) + 1;
+      res = await call("start", { names: st.names, decks, life: st.life, seed, modes: st.modes });
+      if (res.state && res.state.gameView.activePlayerId === first) break;
+    }
+    saved = { start: { ...st, seed }, fullControl: saved.fullControl, events: [], freeMull: true };
+    cur = res; handOrder = []; sheetIdx = 0;
+    log.push(`Turn 1: ${playerName(res.seat)} — took a free mulligan`);
+    saveGame();
+  } catch (e) { toastMsg = String(e.message || e); }
+  busy = false; render();
+}
+
 async function startGame() {
   const chosen = setup.seats.map((s) => ({ def: DECKS.find((d) => d.name === s.deck) || DECKS[0], mode: s.mode }));
   if (!chosen.some((c) => c.mode === "human")) { toast("Set at least one seat to “You”."); return; }
@@ -1934,7 +1957,7 @@ function renderDock() {
       return D(artGrid(sortedHand(), openHand),
         h("div", { class: "row" },
           h("button", { class: "btn gold", onclick: () => answer({ type: "mulliganDecision", keep: true }, "kept a hand") }, "Keep"),
-          h("button", { class: "btn", onclick: () => answer({ type: "mulliganDecision", keep: false }, "took a mulligan") }, "Mulligan")));
+          h("button", { class: "btn", onclick: () => (freeMullDue() ? freeMulligan() : answer({ type: "mulliganDecision", keep: false }, "took a mulligan")) }, "Mulligan")));
 
     case "mulliganPutBack": {
       const s = ensureSel(() => ({ ids: [] }));
