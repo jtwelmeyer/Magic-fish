@@ -921,8 +921,8 @@ function openHandPanel() {
   sheet = () => {
     const hand = sortedHand();
     return h("div", { class: "sheet handsheet" },
+      h("div", { class: "infoline" }, h("b", null, `Hand (${hand.length})`), h("span", null, `${(playerById(me()) || {}).life} life`)),
       hand.length ? artGrid(hand, openHand) : null,
-      h("div", { class: "infoline" }, h("span", null, `Cards in hand (${hand.length})`), h("span", null, `${(playerById(me()) || {}).life} life`)),
       h("div", { class: "sheetfoot" }, h("button", { class: "btn", onclick: closeSheet }, "Close")));
   };
   render();
@@ -2268,8 +2268,8 @@ function renderDock() {
   if (!cur.prompt) return h("div", { class: cls }, h("div", { class: "ask" }, "Waiting for the engine…"));
   const inp = cur.prompt.input;
   const who = playerName(cur.seat);
-  const head = h("div", { class: "line" }, humans() > 1 ? h("div", { class: "sub" }, "Deciding: ", h("b", null, who)) : h("span"),
-    h("button", { class: "btn ghost hide", onclick: () => { panelHidden = true; render(); } }, "▾ Hide"));
+  // no Hide button: tapping anywhere outside the panel tucks it away (see the listener in main)
+  const head = humans() > 1 ? h("div", { class: "line" }, h("div", { class: "sub" }, "Deciding: ", h("b", null, who))) : null;
   // Content first, then its information, then the buttons (which move to the action bar).
   const D = (...kids) => {
     const flat = kids.flat(Infinity).filter(Boolean);
@@ -2281,13 +2281,15 @@ function renderDock() {
     if (!actEl) { const last = flat[flat.length - 1]; if (last && !isInfo(last) && (last.matches("button.btn") || last.matches(".row"))) actEl = last; }
     const acts = actEl ? [actEl] : [];
     const body = flat.filter((k) => !acts.includes(k));
-    return h("div", { class: cls }, head, body.filter((k) => !isInfo(k)), body.filter(isInfo), acts);
+    // Top to bottom: what is being asked, the choices you make, then the cards it is about.
+    const isCtl = (k) => k.matches && (k.matches(".row") || k.matches("button.btn"));
+    return h("div", { class: cls }, head, body.filter(isInfo), body.filter((k) => !isInfo(k) && isCtl(k)), body.filter((k) => !isInfo(k) && !isCtl(k)), acts);
   };
 
   switch (inp.type) {
     case "mulligan":
       if (mullAgain) { mullAgain = false; setTimeout(() => answer({ type: "mulliganDecision", keep: false }, "took a mulligan"), 0); return D(h("div", { class: "muted" }, "Shuffling…")); }
-      return D(artGrid(sortedHand(), openHand),
+      return D(h("div", { class: "ask" }, "Hand"), artGrid(sortedHand(), openHand),
         h("div", { class: "row" },
           h("button", { class: "btn gold", onclick: () => answer({ type: "mulliganDecision", keep: true }, "kept a hand") }, "Keep"),
           h("button", { class: "btn", onclick: () => (freeMullDue() ? freeMulligan() : answer({ type: "mulliganDecision", keep: false }, "took a mulligan")) }, "Mulligan")));
@@ -2448,8 +2450,11 @@ function renderDock() {
 
     case "scry": {
       const s = ensureSel(() => ({ at: Object.fromEntries(inp.cards.map((c) => [c.id, 0])) }));
-      return D(pres(inp), h("div", { class: "list" }, inp.cards.map((c) => h("div", { class: "list" }, tile(c, { full: true, noActs: true }),
-        h("div", { class: "row" }, inp.zones.map((z, i) => h("button", { class: "btn" + (s.at[c.id] === i ? " on" : ""), onclick: () => { s.at[c.id] = i; render(); } }, ZONE_WORD[z] || z)))))),
+      const p = inp.presentation || {};
+      return D(h("div", { class: "ask" }, /scry/i.test(p.description || "") ? p.description : "Scry " + inp.cards.length), h("div", { class: "sub" }, p.title || "Arrange cards"),
+        h("div", { class: "list" }, inp.cards.map((c) => h("div", { class: "list" },
+          h("div", { class: "row" }, inp.zones.map((z, i) => h("button", { class: "btn" + (s.at[c.id] === i ? " on" : ""), onclick: () => { s.at[c.id] = i; render(); } }, ZONE_WORD[z] || z))),
+          tile(c, { full: true, noActs: true })))),
         h("button", { class: "btn gold", onclick: () => answer({ type: "scryDecision", zoneCardIds: inp.zones.map((z, i) => inp.cards.filter((c) => s.at[c.id] === i).map((c) => c.id)) }) }, "Confirm"));
     }
 
@@ -2523,6 +2528,13 @@ function render() {
 }
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("./sw.js").catch(() => {});
+document.addEventListener("pointerdown", (e) => {
+  const dock = document.querySelector(".dock"); if (!dock || panelHidden) return;
+  const t = e.target;
+  if (t.closest(".dock, .actionbar, .tabs, .sheet, .overlay, .toast, .tgt, .pickbar, .stackbox")) return;
+  if (!t.closest(".stage, .oppbar, .handstrip, .phasebar, header")) return;
+  panelHidden = true; render();
+}, true);
 async function main() {
   app.replaceChildren(h("div", { class: "setup" }, h("h1", null, "Magic fish"), h("p", { class: "muted" }, "Loading your decks…")));
   try {
