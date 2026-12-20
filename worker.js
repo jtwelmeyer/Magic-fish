@@ -265,6 +265,7 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
 
 const pt0 = (gv) => playerTurn(gv);
 // Run the game forward until a human seat has a real decision, or the game ends.
+const recent = [];
 function advance() {
   let lastPay = null;
   for (let i = 0; i < 3000; i++) {
@@ -276,6 +277,8 @@ function advance() {
     }
     const inp = view.prompt.input;
     const mode = seats[seat];
+    recent.push(`${gv.players[seat] ? gv.players[seat].name : "seat " + seat} (${mode}) ${inp.type}${inp.type === "chooseAction" ? "" : ""} T${gv.turn} ${gv.step}${gv.stack.length ? " stack " + gv.stack.length : ""}`);
+    if (recent.length > 60) recent.shift();
     // Every human seat has lost: the rest is bots playing each other; stop here.
     const humansLeft = seats.some((m, s) => m === "human" && !/lost|out|conceded/i.test(String((gv.players[s] || {}).status || "")) && !((gv.players[s] || {}).hasLost));
     if (!humansLeft) return { seat: seats.indexOf("human"), state: view.state, prompt: null, over: true, log: autoLog.splice(0), playerTurn: pt0(gv), milled: takeMilled() };
@@ -315,7 +318,10 @@ function advance() {
       throw new Error("Automatic seat could not answer " + inp.type + ": " + String(e).slice(0, 200));
     }
   }
-  throw new Error("The automatic seats took too many steps without reaching your turn.");
+  // Say what was repeating, so the cause can be found from a screenshot.
+  const counts = {}; for (const r of recent) counts[r] = (counts[r] || 0) + 1;
+  const top = Object.entries(counts).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, n]) => `${n}× ${k}`).join("; ");
+  throw new Error("The automatic seats took too many steps without reaching your turn. Repeating: " + top);
 }
 
 // Rebuild a game after a page reload: same seed and decks, then the player's answers in order.
