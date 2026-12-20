@@ -1522,6 +1522,7 @@ function labRoles() {
   return h("div", { class: "oddsgrid" }, table([...ROLE, ...ROLE3.slice(0, 2)]), table([...ROLE2, ...ROLE3.slice(2)]));
 }
 let labQuery = "";
+let labFiltersOpen = false;
 function labLists() {
   const { def, dt, name } = devDeck(); const sw = swapOf(); const v = votes[name] || {};
   const ints = intents[name] || {};
@@ -1554,10 +1555,14 @@ function labLists() {
   const tile = (n, on, fn, mark) => h("div", { class: "btile" + (on ? " on" : "") }, nameTile(n, fn, on ? "sel" : ""), on ? h("span", { class: "bmark" }, mark) : null);
   const search = h("input", { class: "search", type: "search", placeholder: "Search", value: labQuery,
     oninput: (e) => { labQuery = e.target.value; clearTimeout(labLists.t); labLists.t = setTimeout(() => { render(); const x = document.querySelector(".swaplists .search"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 300); } });
+  const roleName = (k) => ([...ROLE, ...ROLE2, ...ROLE3].find(([x]) => x === k) || [k, k])[1];
+  const tagLine = (ks, sym) => (ks.length ? h("div", { class: "btags" }, ks.map((k) => h("span", { class: "btag " + (sym === "▲" ? "up" : "down") }, sym + " " + roleName(k)))) : null);
+  const nf = devFilter.colors.size + devFilter.types.size;
+  const filterBtn = h("button", { class: "fbtn" + (nf ? " on" : ""), onclick: () => { labFiltersOpen = !labFiltersOpen; render(); } }, (labFiltersOpen ? "▾ " : "▸ ") + "Filters" + (nf ? ` (${nf})` : ""));
   return h("div", { class: "bench swaplists" },
-    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "Deck"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)),
+    h("div", { class: "bcol" }, h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Deck"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)), tagLine(downs, "▼")),
       h("div", { class: "bgrid" }, outs.map((n) => tile(n, sw.out.includes(n), () => { toggleIn(sw.out, n); render(); }, "OUT")))),
-    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "Swap"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), search, quickFilters(),
+    h("div", { class: "bcol" }, h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Swap"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), tagLine(ups, "▲"), search, filterBtn, labFiltersOpen ? quickFilters() : null),
       h("div", { class: "bgrid" }, shown.map((n) => tile(n, sw.in.includes(n), () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, "IN")),
         ins.length > shown.length ? h("div", { class: "muted" }, `${ins.length - shown.length} more — narrow with roles or search`) : null)));
 }
