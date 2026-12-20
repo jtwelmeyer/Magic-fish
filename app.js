@@ -1346,8 +1346,9 @@ function tagsView() {
   const flip = (n, k) => { setTagOn(asCard(n), k, !has(n, k)); render(); };
   let order = names;
   if (stratTag) order = [...names.filter((n) => has(n, stratTag)), ...names.filter((n) => !has(n, stratTag))];
-  const tags = allTags(asCard("")).flatMap(([g, subs]) => [g, ...subs.map((s) => g + "/" + s)]);
-  for (const n of names) for (const k of tagsOn(asCard(n))) if (!tags.includes(k)) tags.push(k);
+  const SLOT_ONLY = ["Cost", "Color balance"]; // every card has these; they belong to the card view's voting
+  const tags = allTags(asCard("")).flatMap(([g, subs]) => [g, ...subs.map((s) => g + "/" + s)]).filter((k) => !SLOT_ONLY.includes(k));
+  for (const n of names) for (const k of tagsOn(asCard(n))) if (!tags.includes(k) && !SLOT_ONLY.includes(k)) tags.push(k);
   const count = (k) => names.filter((n) => has(n, k)).length;
   const addNew = () => {
     const label = prompt("New tag"); if (!label || !label.trim()) return;
@@ -1357,7 +1358,7 @@ function tagsView() {
   };
   const rows = order.map((n) => h("div", { class: "srow" + (stratCard === n ? " sel" : "") + (stratTag && has(n, stratTag) ? " hit" : "") },
     nameTile(n, () => { if (stratTag) flip(n, stratTag); else { stratCard = stratCard === n ? null : n; render(); } }),
-    h("div", { class: "stags" }, tagsOn(asCard(n)).map((k) => h("button", { class: "stag" + (k === stratTag ? " on" : ""), onclick: () => flip(n, k) }, k.replace("/", " · "))))));
+    h("div", { class: "stags" }, tagsOn(asCard(n)).filter((k) => !SLOT_ONLY.includes(k)).map((k) => h("button", { class: "stag" + (k === stratTag ? " on" : ""), onclick: () => flip(n, k) }, k.replace("/", " · "))))));
   const list = h("div", { class: "stlist" }, tags.map((k) => h("button", {
     class: "stt" + (k === stratTag ? " on" : "") + (stratCard && has(stratCard, k) ? " has" : "") + (k.includes("/") ? " sub" : ""),
     onclick: () => { if (stratCard) flip(stratCard, k); else { stratTag = stratTag === k ? null : k; render(); } },
@@ -1540,9 +1541,9 @@ function labLists() {
   const search = h("input", { class: "search", type: "search", placeholder: "Search", value: labQuery,
     oninput: (e) => { labQuery = e.target.value; clearTimeout(labLists.t); labLists.t = setTimeout(() => { render(); const x = document.querySelector(".swaplists .search"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 300); } });
   return h("div", { class: "bench swaplists" },
-    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "Out"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)),
+    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "Deck"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)),
       h("div", { class: "bgrid" }, outs.map((n) => tile(n, sw.out.includes(n), () => { toggleIn(sw.out, n); render(); }, "OUT")))),
-    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "In"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), search, quickFilters(),
+    h("div", { class: "bcol" }, h("div", { class: "striphead" }, h("b", null, "Swap"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), search, quickFilters(),
       h("div", { class: "bgrid" }, shown.map((n) => tile(n, sw.in.includes(n), () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, "IN")),
         ins.length > shown.length ? h("div", { class: "muted" }, `${ins.length - shown.length} more — narrow with roles or search`) : null)));
 }

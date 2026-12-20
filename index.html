@@ -435,6 +435,9 @@ tr.fromtable td{color:var(--gold)}
 .plan>*{flex-shrink:0}
 table.goals select{min-height:32px}
 .gpct.ok{color:#8bd450}.gpct.meh{color:var(--gold)}.gpct.bad{color:#ff7a6b}
+/* swap lab: the panel scrolls; the card lists fill a screen of their own below the tables */
+.devbody:has(.swaplists){overflow-y:auto!important;overscroll-behavior:contain}
+.devbody>.swaplists{flex:none;height:calc(100dvh - 200px);min-height:320px}
 </style>
 </head>
 <body>
