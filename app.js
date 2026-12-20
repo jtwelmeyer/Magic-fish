@@ -905,7 +905,7 @@ function renderTabs() {
   const cls = "tabs" + (busy ? " busy" : "");
   if (cur.over) {
     const w = playerById(g.winnerId);
-    return h("div", { class: cls }, h("div", { class: "where" }, w ? `${w.name} wins` : "Game over"),
+    return h("div", { class: cls }, h("div", { class: "where" }, w ? `${w.name} wins` : /lost/i.test(String((playerById(me()) || {}).status || "")) ? "You're out" : "Game over"),
       h("button", { class: "btn gold", onclick: endGame }, "New game"), h("button", { class: "btn", onclick: openLog }, "Log"));
   }
   if (!cur.prompt) return h("div", { class: cls }, where, h("span", { class: "muted" }, "…"));

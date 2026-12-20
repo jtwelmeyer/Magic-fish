@@ -105,6 +105,10 @@ function cardName(gv, id) {
 // is safe or lethal, block to survive or trade up, aim removal at the biggest threat.
 const botNoPay = new Set(); // "seat:turn:cardId" the bot could not pay for this turn
 const botUsed = new Set();  // "turn:cardId" abilities already used this turn
+// "seat:turn:cardId:label" casts the bot already tried this turn. A cast can be backed out of
+// without paying (a target it would not pick, a choice it cancels); without this it would try
+// the same spell again forever and the table would stall.
+const botTried = new Set();
 function cardsById(gv) { const m = new Map(); for (const z of gv.zones) for (const c of z.cards) m.set(c.id, Object.assign({ zone: z.zone, ownerId: z.ownerId }, c)); return m; }
 function mv(c) {
   if (!c) return 0;
@@ -127,7 +131,8 @@ function botAction(inp, gv, seat, who) {
   if (gv.activePlayerId !== me) return null;        // plays at sorcery speed on its own turn
   if (!/^main/.test(gv.step)) return null;
   const all = cardsById(gv);
-  const live = inp.actions.filter((a) => (a.type === "cast" || (a.type === "activateAbility" && !a.isManaAbility)) && !botNoPay.has(seat + ":" + turn + ":" + a.cardId));
+  const tried = (a) => botTried.has(seat + ":" + turn + ":" + a.cardId + ":" + (a.label || a.description || a.type));
+  const live = inp.actions.filter((a) => (a.type === "cast" || (a.type === "activateAbility" && !a.isManaAbility)) && !botNoPay.has(seat + ":" + turn + ":" + a.cardId) && !tried(a));
   const land = live.find((a) => a.type === "cast" && /^Play /.test(a.label || ""));
   if (land) return land;
   const spells = live.filter((a) => a.type === "cast" && !/^Play /.test(a.label || ""));
@@ -208,6 +213,7 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
       if (bot) {
         const a = botAction(inp, gv, seat, who);
         if (a) {
+          botTried.add(seat + ":" + gv.turn + ":" + a.cardId + ":" + (a.label || a.description || a.type));
           botLast = { seat, turn: gv.turn, cardId: a.cardId };
           autoLog.push(`Turn ${playerTurn(gv)[gv.activePlayerId] || 1}: ${who} — ${a.label || cardName(gv, a.cardId) + ": " + (a.description || "ability")}`);
           return { type: "act", actionId: a.id };
@@ -257,6 +263,7 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
   return null;
 }
 
+const pt0 = (gv) => playerTurn(gv);
 // Run the game forward until a human seat has a real decision, or the game ends.
 function advance() {
   let lastPay = null;
@@ -269,6 +276,9 @@ function advance() {
     }
     const inp = view.prompt.input;
     const mode = seats[seat];
+    // Every human seat has lost: the rest is bots playing each other; stop here.
+    const humansLeft = seats.some((m, s) => m === "human" && !/lost|out|conceded/i.test(String((gv.players[s] || {}).status || "")) && !((gv.players[s] || {}).hasLost));
+    if (!humansLeft) return { seat: seats.indexOf("human"), state: view.state, prompt: null, over: true, log: autoLog.splice(0), playerTurn: pt0(gv), milled: takeMilled() };
     const pt = playerTurn(gv);
     if (mode === "human") {
       // Unless the player asked to stop at every step, pass for them where there is nothing
