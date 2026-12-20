@@ -1298,7 +1298,7 @@ function combosView() {
   const comboRow = (x, cls, shared) => h("button", { class: cls + (x.full ? " full" : ""), onclick: () => openPieces(x.pieces, x.makes) },
     h("span", { class: "cps" }, x.others.filter((p) => p !== shared).map((p) => h("span", { class: "piece r" + rank(p) + (ready(p) ? " have" : "") }, p, rank(p) === 1 ? h("small", null, " owned") : rank(p) === 2 ? h("small", { class: "no" }, " not owned") : null))), x.full ? chance(x) : null);
   return [
-    h("div", { class: "quick" }, h("button", { class: "cf tq own" + (comboOwnedOnly ? " on" : ""), onclick: () => { comboOwnedOnly = !comboOwnedOnly; render(); } }, "Owned")),
+    h("div", { class: "quick" }, h("button", { class: "cf tq own" + (comboOwnedOnly ? " on" : ""), onclick: () => { comboOwnedOnly = !comboOwnedOnly; render(); } }, "Buildable")),
     sorted.length ? h("div", { class: "ctree" }, byResult(sorted).map(([t, cards]) => {
       const tOpen = comboOpen.has("T|" + t);
       const uniq = [...new Map(cards.flatMap(([, xs]) => xs.map((x) => [x.pieces.join("+"), x]))).values()];
@@ -1307,7 +1307,7 @@ function combosView() {
         tOpen ? cards.map(([card, xs]) => {
           const ck = t + "|" + card, cOpen = !comboTypeShut.has(ck);
           return [
-            h("button", { class: "cl2" + (ready(card) ? " have" : ""), onclick: () => { cOpen ? comboTypeShut.add(ck) : comboTypeShut.delete(ck); render(); } }, h("span", { class: "fold" }, cOpen ? "▾" : "▸"), h("span", { class: "cn" }, card), tally(xs)),
+            h("button", { class: "cl2" + (ready(card) ? " have" : ""), onclick: () => { cOpen ? comboTypeShut.add(ck) : comboTypeShut.delete(ck); render(); } }, h("span", { class: "fold" }, cOpen ? "▾" : "▸"), h("span", { class: "cn" }, card), (groups.get(card) || []).length > xs.length ? h("small", { class: "more" }, `+${groups.get(card).length - xs.length} other`) : null, tally(xs)),
             cOpen ? byPartner(xs).map(([p, ys]) => {
               if (ys.length === 1) return comboRow(ys[0], "cl3");
               const pk = ck + "|" + p, pOpen = comboOpen.has(pk);
