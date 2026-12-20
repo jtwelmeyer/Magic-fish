@@ -133,7 +133,7 @@ function buildDeck(def, name) {
 // Free first mulligan in 1v1 bot games. The engine only gives it with 3+ players (CR 103.5c), so
 // the app deals the table again on a new shuffle with the same player going first; your next
 // mulligan then costs a card as usual. Only when you are the one human (no one else saw a hand).
-const freeMullDue = () => saved && !saved.freeMull && modes.length === 2 && modes.includes("bot") && modes.filter((m) => m === "human").length === 1 && !(cur.prompt.input.mulliganCount > 0);
+const freeMullDue = () => saved && !saved.freeMull && modes.length === 2 && modes.filter((m) => m === "human").length === 1 && !(cur.prompt.input.mulliganCount > 0);
 async function freeMulligan() {
   const st = saved.start, first = gv().activePlayerId;
   busy = true; render();
