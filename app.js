@@ -1301,7 +1301,7 @@ function combosView() {
   const comboRow = (x, cls, shared) => h("button", { class: cls + (x.full ? " full" : ""), onclick: () => openPieces(x.pieces, x.makes) },
     h("span", { class: "cps" }, x.others.filter((p) => p !== shared).map((p) => h("span", { class: "piece r" + rank(p) + (ready(p) ? " have" : "") }, p, rank(p) === 1 ? h("small", null, " owned") : rank(p) === 2 ? h("small", { class: "no" }, " not owned") : null))), x.full ? chance(x) : null);
   return [
-    h("div", { class: "quick" }, h("div", { class: "seg combseg" }, [[false, "By result"], [true, "By card"]].map(([v, l]) => h("button", { class: "segb" + (comboByCard === v ? " on" : ""), onclick: () => { comboByCard = v; render(); } }, l))),
+    h("div", { class: "quick" }, h("div", { class: "seg combseg" }, [[false, "By combo"], [true, "By card"]].map(([v, l]) => h("button", { class: "segb" + (comboByCard === v ? " on" : ""), onclick: () => { comboByCard = v; render(); } }, l))),
       h("button", { class: "cf tq own" + (comboOwnedOnly ? " on" : ""), onclick: () => { comboOwnedOnly = !comboOwnedOnly; render(); } }, "Buildable")),
     sorted.length ? h("div", { class: "ctree" }, (comboByCard ? byCardThenResult(sorted) : byResult(sorted)).map(([top, subs]) => {
       // top level: a result (or, by card, a deck card); second: the other one; then partners/combos
@@ -1310,7 +1310,7 @@ function combosView() {
       const deckRow = (card, xs, cls) => [h("span", { class: "cn deckcard" }, card), !comboByCard && (groups.get(card) || []).length > xs.length ? h("small", { class: "more" }, `+${groups.get(card).length - xs.length} other`) : null];
       return [
         h("button", { class: "cl1" + (comboByCard && ready(top) ? " have" : ""), onclick: () => { tOpen ? comboOpen.delete(tk) : comboOpen.add(tk); render(); } }, h("span", { class: "fold" }, tOpen ? "▾" : "▸"),
-          comboByCard ? deckRow(top, uniq) : h("span", { class: "cn" }, top), comboByCard ? h("small", { class: "tally" }, uniq.length) : tally(uniq)),
+          comboByCard ? deckRow(top, uniq) : h("span", { class: "cn" }, top), comboByCard ? h("small", { class: "tally" }, subs.length) : tally(uniq)),
         tOpen ? subs.map(([sub, xs]) => {
           const ck = tk + "|" + sub, cOpen = !comboTypeShut.has(ck);
           return [
