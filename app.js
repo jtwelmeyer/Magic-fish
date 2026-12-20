@@ -689,9 +689,8 @@ function bfTap(c, open) {
   const acts = tapActs(c);
   const go = acts.filter((a) => a.type !== "undoMana");
   if (go.length === 1) return answer({ type: "act", actionId: go[0].id }, actionLabel(go[0]), go[0].isManaAbility ? { tapCard: c.id } : null);
-  if (go.length > 1) return open();
-  const el = document.querySelector(`.mini[data-id="${c.id}"]`);
-  if (el) { el.classList.remove("nudge"); void el.offsetWidth; el.classList.add("nudge"); }
+  // several things it can do, or nothing to do right now: show it large
+  return open();
 }
 // Tapping a card you just tapped for mana untaps it: the game is replayed without that tap. Only
 // while nothing else has happened since (mana taps aside), so the mana is still unspent.
@@ -2528,12 +2527,14 @@ function render() {
 }
 
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) navigator.serviceWorker.register("./sw.js").catch(() => {});
-document.addEventListener("pointerdown", (e) => {
+// Decide on the way in (the page is intact), act after the tap's own handler has run, so the
+// tap that tucks the panel away also does what it was aimed at (opening a card, a group…).
+document.addEventListener("click", (e) => {
   const dock = document.querySelector(".dock"); if (!dock || panelHidden) return;
   const t = e.target;
   if (t.closest(".dock, .actionbar, .tabs, .sheet, .overlay, .toast, .tgt, .pickbar, .stackbox")) return;
   if (!t.closest(".stage, .oppbar, .handstrip, .phasebar, header")) return;
-  panelHidden = true; render();
+  setTimeout(() => { if (!panelHidden) { panelHidden = true; render(); } }, 0);
 }, true);
 async function main() {
   app.replaceChildren(h("div", { class: "setup" }, h("h1", null, "Magic fish"), h("p", { class: "muted" }, "Loading your decks…")));
