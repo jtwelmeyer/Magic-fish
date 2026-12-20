@@ -1,7 +1,7 @@
 // Offline support. App files: use the network when online (so updates arrive), fall back to the
 // saved copy offline. The rules engine and card data: saved copy first (they are large).
 // Card art and fonts: saved the first time they are shown, then reused.
-const VERSION = "mf-3";
+const VERSION = "mf-4";
 const CORE = ["./", "./index.html", "./app.js", "./worker.js", "./manifest.webmanifest",
   "./engine/ironsmith.js", "./engine/engine.js", "./engine/compiler.js", "./engine/verifier.js",
   "./engine/engine_bg.wasm.gz", "./data/decks.json", "./data/cards.json", "./data/devtags.json", "./icons/icon-192.png", "./icons/icon-180.png"];
@@ -25,6 +25,8 @@ self.addEventListener("fetch", (e) => {
     e.respondWith(caches.open(VERSION).then(async (c) => (await c.match(key)) || fetch(req).then((r) => { if (r.ok) c.put(key, r.clone()); return r; })));
     return;
   }
-  e.respondWith(fetch(req).then((r) => { if (r.ok) caches.open(VERSION).then((c) => c.put(key, r.clone())); return r; })
+  // no-cache: always ask the server whether the file changed (the browser's own cache can hold
+  // GitHub Pages files for 10 minutes, which made updates look like they had not landed)
+  e.respondWith(fetch(req, { cache: "no-cache" }).then((r) => { if (r.ok) caches.open(VERSION).then((c) => c.put(key, r.clone())); return r; })
     .catch(() => caches.open(VERSION).then((c) => c.match(key)).then((m) => m || caches.match("./index.html"))));
 });

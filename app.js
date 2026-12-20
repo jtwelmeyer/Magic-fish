@@ -1279,6 +1279,15 @@ function combosView() {
   const ready = (p) => ["hand", "battlefield", "command"].includes(where.get(p));
   const chance = (x) => { const c = comboChance(x.pieces, where, pool, U); return c.missing.length === 0 ? h("span", { class: "odd hi" }, "Ready") : c.n10 != null ? h("span", { class: "odd " + chanceCls(c.n10) }, "by 10: " + pct(c.n10)) : null; };
   const other = (p) => h("button", { class: "piece r" + rank(p) + (ready(p) ? " have" : ""), onclick: () => openNameCard(p, rank(p) ? [[sideOf().includes(p) ? "In sideboard" : "Add to sideboard", () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(p)) sb.picks.push(p); saveSide(); }, true]] : []) }, p, rank(p) === 1 ? h("small", null, " owned") : rank(p) === 2 ? h("small", { class: "no" }, " not owned") : null);
+  // group combos by the partner card they share most often
+  const byPartner = (xs) => {
+    const f = new Map(); for (const x of xs) for (const p of x.others) f.set(p, (f.get(p) || 0) + 1);
+    const g = new Map();
+    for (const x of xs) { const p = x.others.slice().sort((a, b) => f.get(b) - f.get(a) || rank(a) - rank(b) || a.localeCompare(b))[0]; if (!g.has(p)) g.set(p, []); g.get(p).push(x); }
+    return [...g.entries()].sort((a, b) => b[1].length - a[1].length || rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]));
+  };
+  const comboRow = (x, cls, shared) => h("button", { class: cls + (x.full ? " full" : ""), onclick: () => openPieces(x.pieces, x.makes) },
+    h("span", { class: "cps" }, x.others.filter((p) => p !== shared).map((p) => h("span", { class: "piece r" + rank(p) + (ready(p) ? " have" : "") }, p, rank(p) === 1 ? h("small", null, " owned") : rank(p) === 2 ? h("small", { class: "no" }, " not owned") : null))), x.full ? chance(x) : null);
   return [
     h("div", { class: "quick" }, h("button", { class: "cf tq own" + (comboOwnedOnly ? " on" : ""), onclick: () => { comboOwnedOnly = !comboOwnedOnly; render(); } }, "Owned"), types.map((t) => h("button", { class: "cf tq" + (comboTypeOn.has(t) ? " on" : ""), onclick: () => flip(comboTypeOn, t) }, t))),
     sorted.length ? h("div", { class: "ctree" }, sorted.map(([card, rows]) => {
@@ -1290,8 +1299,13 @@ function combosView() {
           const tk = card + "|" + t, tOpen = !comboTypeShut.has(tk);
           return [
             h("button", { class: "cl2", onclick: () => { tOpen ? comboTypeShut.add(tk) : comboTypeShut.delete(tk); render(); } }, h("span", { class: "fold" }, tOpen ? "▾" : "▸"), h("span", { class: "cn" }, t), h("small", null, xs.length)),
-            tOpen ? xs.map((x) => h("button", { class: "cl3" + (x.full ? " full" : ""), onclick: () => openPieces(x.pieces, x.makes) },
-              h("span", { class: "cps" }, x.others.map((p) => h("span", { class: "piece r" + rank(p) + (ready(p) ? " have" : "") }, p))), x.full ? chance(x) : null)) : null];
+            tOpen ? byPartner(xs).map(([p, ys]) => {
+              // one combo with this partner: just the combo; several: the shared piece, then each combo
+              if (ys.length === 1) return comboRow(ys[0], "cl3");
+              const pk = tk + "|" + p, pOpen = comboOpen.has(pk);
+              return [h("button", { class: "cl3 grp", onclick: () => { pOpen ? comboOpen.delete(pk) : comboOpen.add(pk); render(); } }, h("span", { class: "fold" }, pOpen ? "▾" : "▸"), h("span", { class: "piece r" + rank(p) + (ready(p) ? " have" : "") }, p), h("small", null, ys.length)),
+                pOpen ? ys.map((y) => comboRow(y, "cl4", p)) : null];
+            }) : null];
         }) : null];
     })) : h("div", { class: "muted" }, "No combos for this deck")];
 }
