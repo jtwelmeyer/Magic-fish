@@ -1564,9 +1564,13 @@ function labLists() {
   const nf = devFilter.colors.size + devFilter.types.size;
   const filterBtn = h("button", { class: "fbtn" + (nf ? " on" : ""), onclick: () => { labFiltersOpen = !labFiltersOpen; render(); } }, (labFiltersOpen ? "▾ " : "▸ ") + "Filters" + (nf ? ` (${nf})` : ""));
   return h("div", { class: "bench swaplists" },
-    h("div", { class: "bcol" }, h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Deck"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)), tagLine(downs, "▼")),
+    // one bar across both columns, pinned above the two scrolling card lists
+    h("div", { class: "swapbar" },
+      h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Deck"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)), tagLine(downs, "▼")),
+      h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Swap"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), tagLine(ups, "▲"), search, filterBtn, labFiltersOpen ? quickFilters() : null)),
+    h("div", { class: "bcol" },
       h("div", { class: "bgrid" }, outs.map((n) => tile(n, sw.out.includes(n), () => { toggleIn(sw.out, n); render(); }, "OUT")))),
-    h("div", { class: "bcol" }, h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Swap"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), tagLine(ups, "▲"), search, filterBtn, labFiltersOpen ? quickFilters() : null),
+    h("div", { class: "bcol" },
       h("div", { class: "bgrid" }, shown.map((n) => tile(n, sw.in.includes(n), () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, "IN")),
         ins.length > shown.length ? h("div", { class: "muted" }, `${ins.length - shown.length} more — narrow with roles or search`) : null)));
 }
