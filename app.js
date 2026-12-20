@@ -103,6 +103,59 @@ function saveSetup() { try { localStorage.setItem("magicfish.setup", JSON.string
 function toast(msg) { toastMsg = msg; render(); setTimeout(() => { if (toastMsg === msg) { toastMsg = null; render(); } }, 7000); }
 
 // ---------- setup screen ----------
+// ---- your own decks: saved from the swap lab as a copy of the deck with the swaps made ----
+let userDecks = (() => { try { return JSON.parse(localStorage.getItem("magicfish.userdecks") || "[]") || []; } catch (e) { return []; } })();
+const saveUserDecks = () => { try { localStorage.setItem("magicfish.userdecks", JSON.stringify(userDecks)); } catch (e) { toast("Could not save the deck (storage full?)"); } };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const uniqueName = (n) => { let x = n, i = 2; while (DECKS.some((d) => d.name === x)) x = `${n} (${i++})`; return x; };
+// A card from your collection that no bundled deck uses: build the rules engine's record from the
+// collection's text (the engine reads the rules text; unusual cards may not work fully).
+function engineCard(n) {
+  if (CARDS[n]) return CARDS[n];
+  const c = COLL && COLL.get(n); if (!c) return null;
+  const face = (c.ty || "").split(" // ")[0]; const [left, right] = face.split(" — ");
+  const SUPER = ["Legendary", "Basic", "Snow", "World"]; const words = (left || "").split(" ").filter(Boolean);
+  const colors = [...new Set(((c.mc || "").match(/[WUBRG]/g) || []))].join("");
+  return { identity: { id: "coll-" + n, name: n, setCode: "", cardNumber: "" }, uris: { small: c.img || "", normal: c.img || "", large: "", png: "", art_crop: c.img || "", border_crop: "" },
+    color: colors, colorIdentity: [...(c.ci || "")].filter((x) => "WUBRG".includes(x)), manaCost: c.mc || "", cmc: c.cmc || 0,
+    types: words.filter((w) => !SUPER.includes(w)), subtypes: (right || "").split(" ").filter(Boolean), supertypes: words.filter((w) => SUPER.includes(w)),
+    keywords: [], layout: "normal", typeLine: c.ty || "", text: c.tx || "", oracleText: c.tx || "", ...(c.p != null ? { power: String(c.p), toughness: String(c.t) } : {}) };
+}
+function saveSwappedDeck() {
+  const { def, name, dt } = devDeck(); const sw = swapOf();
+  const nm = prompt("Name the new deck", uniqueName(`${def.name} ${today()}`));
+  if (!nm || !nm.trim()) return;
+  const finalName = uniqueName(nm.trim());
+  const cards = swappedList();
+  const extra = {}; for (const n of sw.in) if (!CARDS[n]) { const e = engineCard(n); if (e) extra[n] = e; }
+  const tags = { ...dt, tags: { ...dt.tags }, combos: dt.combos.filter((x) => x.pieces.every((p) => cards.includes(p) || def.commanders.includes(p))) };
+  for (const n of sw.in) if (!tags.tags[n] && COLL && COLL.get(n)) tags.tags[n] = COLL.get(n).tg || [];
+  const d = { name: finalName, commanders: def.commanders.slice(), cards, companion: def.companion, colors: def.colors, from: def.name, created: today(), extra, tags };
+  userDecks.push(d); saveUserDecks();
+  Object.assign(CARDS, extra); DECKS.push(d); DEVTAGS[finalName] = tags;
+  if (plans[name]) { plans[finalName] = JSON.parse(JSON.stringify(plans[name])); savePlans(); }
+  sw.out.length = 0; sw.in.length = 0; sw.auto = {}; intents[name] = {}; saveIntent(); saveSide(); compare = null;
+  toast(`Saved “${finalName}” — pick it when you deal`); render();
+}
+function renameUserDeck(old) {
+  const d = userDecks.find((x) => x.name === old); if (!d) return;
+  const nm = prompt("Rename deck", old); if (!nm || !nm.trim() || nm.trim() === old) return;
+  const n2 = uniqueName(nm.trim());
+  d.name = n2; saveUserDecks();
+  const live = DECKS.find((x) => x.name === old); if (live) live.name = n2;
+  if (DEVTAGS[old]) { DEVTAGS[n2] = DEVTAGS[old]; delete DEVTAGS[old]; }
+  for (const store of [plans, swaps, votes, intents]) if (store[old]) { store[n2] = store[old]; delete store[old]; }
+  savePlans(); saveSide(); saveIntent(); saveVotes();
+  for (const s of setup.seats) if (s.deck === old) s.deck = n2;
+  saveSetup(); render();
+}
+function deleteUserDeck(nm) {
+  if (!confirm(`Delete “${nm}”? This can't be undone.`)) return;
+  userDecks = userDecks.filter((x) => x.name !== nm); saveUserDecks();
+  DECKS = DECKS.filter((x) => x.name !== nm);
+  for (const s of setup.seats) if (s.deck === nm) s.deck = DECKS[0].name;
+  saveSetup(); render();
+}
 function deckLabel(d) { return `${d.name} — ${d.commanders.join(" + ")}${d.colors ? " (" + d.colors + ")" : ""}`; }
 function renderSetup(progress) {
   const seats = setup.seats;
@@ -113,8 +166,9 @@ function renderSetup(progress) {
     seats.map((s, i) => h("div", { class: "seat" },
       h("h3", null, "Seat " + (i + 1)),
       h("label", { for: "deck" + i }, "Deck",
-        h("select", { id: "deck" + i, onchange: (e) => { s.deck = e.target.value; saveSetup(); } },
+        h("select", { id: "deck" + i, onchange: (e) => { s.deck = e.target.value; saveSetup(); render(); } },
           DECKS.map((d) => h("option", { value: d.name, selected: d.name === s.deck }, deckLabel(d))))),
+      userDecks.some((d) => d.name === s.deck) ? h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => renameUserDeck(s.deck) }, "Rename deck"), h("button", { class: "btn ghost", onclick: () => deleteUserDeck(s.deck) }, "Delete deck")) : null,
       h("label", { for: "mode" + i }, "Who plays it",
         h("select", { id: "mode" + i, onchange: (e) => { s.mode = e.target.value; saveSetup(); } },
           [["human", "You"], ["bot", "Bot"], ["passive", "Idle"]]
@@ -126,7 +180,7 @@ function renderSetup(progress) {
 }
 
 function buildDeck(def, name) {
-  const get = (n) => CARDS[n];
+  const get = (n) => CARDS[n] || engineCard(n);
   return { name, format: "commander", cards: def.cards.map(get).filter(Boolean), sideboard: [], commanders: def.commanders.map(get).filter(Boolean) };
 }
 
@@ -1713,6 +1767,7 @@ function devPanel() {
   }
   const labActs = devTab === "lab" ? h("div", { class: "row acts" },
     h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3 || !(swapOf().in.length || swapOf().out.length), onclick: () => { runCompare(); openCompare(); } }, "Compare"),
+    swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: saveSwappedDeck }, "Save as deck") : null,
     swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; s.auto = {}; intents[devDeck().name] = {}; saveIntent(); saveSide(); compare = null; render(); } }, "Clear") : null) : null;
   return h("div", { class: "devpanel" + (devWide() ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab"), tab("sim", "Sim")), h("div", { class: "devbody", "data-keep": "dev-" + devTab }, body), labActs);
 }
@@ -2390,7 +2445,8 @@ async function main() {
   try {
     const [decks, cards] = await Promise.all([fetch("./data/decks.json").then((r) => r.json()), fetch("./data/cards.json").then((r) => r.json())]);
     DECKS = decks; CARDS = cards;
-    fetch("./data/devtags.json").then((r) => r.json()).then((t) => { DEVTAGS = t; if (cur) render(); }).catch(() => {});
+    for (const d of userDecks) { Object.assign(CARDS, Object.fromEntries(Object.entries(d.extra || {}).filter(([n]) => !CARDS[n]))); if (!DECKS.some((x) => x.name === d.name)) DECKS.push(d); }
+    fetch("./data/devtags.json").then((r) => r.json()).then((t) => { DEVTAGS = t; for (const d of userDecks) if (!DEVTAGS[d.name]) DEVTAGS[d.name] = d.tags || { tags: {}, combos: [] }; if (cur) render(); }).catch(() => {});
     if (!DECKS.find((d) => d.name === setup.seats[0].deck)) setup = { seats: [{ deck: DECKS[0].name, mode: "human" }] };
   } catch (e) {
     toastMsg = "Could not load the deck data: " + e.message;
