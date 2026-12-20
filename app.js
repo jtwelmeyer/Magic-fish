@@ -371,8 +371,22 @@ const planBase = () => (gv().activePlayerId === me() ? Math.max(1, turnsOf(me())
 const humans = () => modes.filter((m) => m === "human").length;
 const playerName = (seat) => (gv().players[seat] || {}).name || "Seat " + (seat + 1);
 const playerById = (id) => gv().players.find((p) => p.id === id);
-function zoneCards(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); return z ? z.cards : []; }
-function zoneCount(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); return z ? z.count : 0; }
+// A deck's companion starts outside the game. The rules engine has no way to take one in a
+// Commander game, so the app shows it in the command zone, beside the commander, to look at.
+const compCache = new Map(); // one object per game and seat, so lists can find it again
+function companionCard(owner) {
+  if (!saved || !saved.start) return null;
+  const ck = owner + "|" + (saved.start.seed || "") + "|" + (saved.start.deckNames || []).join(",");
+  if (compCache.has(ck)) return compCache.get(ck);
+  const made = makeCompanion(owner); compCache.set(ck, made); return made;
+}
+function makeCompanion(owner) {
+  const i = Number(String(owner).replace("player-", "")); const dn = saved.start.deckNames && saved.start.deckNames[i];
+  const d = dn && DECKS.find((x) => x.name === dn); const n = d && d.companion; const base = n && (CARDS[n] || engineCard(n));
+  return base ? { ...base, id: "companion-" + owner, zone: "command", ownerId: owner, controllerId: owner, visibility: "public", isCompanion: true, counters: {}, tapped: false } : null;
+}
+function zoneCards(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); const cs = z ? z.cards : []; const comp = zone === "command" && companionCard(owner); return comp ? [...cs, comp] : cs; }
+function zoneCount(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); return (z ? z.count : 0) + (zone === "command" && companionCard(owner) ? 1 : 0); }
 function allVisible() { const m = new Map(); for (const z of gv().zones) for (const c of z.cards) if (c.visibility !== "hidden") m.set(c.id, c); return m; }
 function battlefieldOf(pid) { const out = []; for (const z of gv().zones) if (z.zone === "battlefield") for (const c of z.cards) if (c.visibility !== "hidden" && c.controllerId === pid) out.push(c); return out; }
 function nameOf(id) {
@@ -523,6 +537,7 @@ function tile(c, opts = {}) {
   const acts = opts.noActs ? [] : actionsFor(c.id);
   const tags = [];
   if (c.tapped) tags.push(h("span", { class: "tag" }, "Tapped"));
+  if (c.isCompanion) tags.push(h("span", { class: "tag comp" }, "Companion"));
   if (c.isAttacking) tags.push(h("span", { class: "tag atk" }, "Attacking"));
   if (c.summoningSick && (c.types || []).includes("Creature")) tags.push(h("span", { class: "tag" }, "Summoning sick"));
   if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " damage"));
@@ -738,6 +753,7 @@ function mini(c, onclick, extra = {}) {
   const cls = ["mini", colorClass(c), c.tapped ? "tapped" : "", c.summoningSick && (c.types || []).includes("Creature") && !extra.cls ? "sick" : "", canAct(c) || (c.tapped && canUntap(c)) || (!c.tapped && cur.prompt && cur.prompt.input.type === "payManaCost" && tapActs(c).length) ? "can" : "", extra.cls || ""].join(" ");
   const tags = [];
   if (c.tapped) tags.push(h("span", { class: "tag" }, "Tapped"));
+  if (c.isCompanion) tags.push(h("span", { class: "tag comp" }, "Companion"));
   if (c.isAttacking) tags.push(h("span", { class: "tag atk" }, "Attacking"));
   if (c.damage) tags.push(h("span", { class: "tag bad" }, c.damage + " dmg"));
   for (const [k, v] of Object.entries(c.counters || {})) tags.push(h("span", { class: "tag" }, `${v} ${k}`));
