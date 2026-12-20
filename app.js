@@ -969,55 +969,167 @@ function sideCardButtons(n) {
 // The simulator: 1,000 shuffles of a deck list, played on the play for ten turns without the
 // rules engine. Each turn: draw, play a land, cast ramp, then cast the biggest spells that fit.
 // Instants and sorceries go to the graveyard; "mill N" text mills on cast. Estimates, not games.
-function labRun(list, N = 1000) {
+// ---- game plan: what the deck needs by which turn ----
+// A goal is "n cards with this tag cast by turn T". Tags are the same tags as everywhere else
+// (roles plus your own), plus three the simulator works out itself: Board wipe, Combo assembled
+// and Commander cast. The table you expect adds to the goals (more removal against go-wide, …).
+const SPECIAL_GOALS = ["Board wipe", "Combo assembled", "Commander cast", "Win condition"];
+// A win is in place when a winning combo is assembled (pieces cast or in hand) or enough cards
+// you tagged "Win condition" are on the battlefield.
+const WINNING = /win the game|lose the game|damage|life ?loss|drain|mill|combat|power/i;
+const TABLE_PRESETS = [
+  ["wide", "Go-wide / creatures", (g) => { bump(g, "Removal", 1, 0); bump(g, "Board wipe", 0, -1, 6); }],
+  ["arts", "Artifacts / enchantments", (g) => bump(g, "Removal", 1, 0)],
+  ["gy", "Graveyard decks", (g) => bump(g, "Graveyard hate", 0, 0, 5)],
+  ["fast", "Fast combo", (g) => { bump(g, "Interaction", 0, 0, 3); bump(g, "Tutor", 0, 0, 4); }],
+  ["ctrl", "Removal-heavy / control", (g) => { bump(g, "Protection", 0, 0, 6); bump(g, "Card draw", 1, 0); }],
+];
+// add `dn` to a goal's count and `dt` to its turn; add the goal (by turn `at`) if missing
+function bump(goals, tag, dn, dt, at) {
+  const g = goals.find((x) => x.tag === tag);
+  if (g) { g.n += dn; g.by = Math.max(1, g.by + dt); g.adj = true; }
+  else if (at) goals.push({ tag, n: Math.max(1, dn || 1), by: at, adj: true });
+}
+let plans = (() => { try { return JSON.parse(localStorage.getItem("magicfish.plan") || "{}") || {}; } catch (e) { return {}; } })();
+const savePlans = () => { try { localStorage.setItem("magicfish.plan", JSON.stringify(plans)); } catch (e) {} simCache.clear(); planQuick.clear(); };
+function defaultPlan() {
+  const { def, dt } = devDeck(); const cards = def ? def.cards : [];
+  const count = (k) => cards.filter((n) => rolesOf(n).includes(k)).length;
+  const goals = [];
+  if (count("ramp") >= 3) goals.push({ tag: "Ramp", n: 1, by: 2 });
+  if (count("draw") >= 2) goals.push({ tag: "Card draw", n: 1, by: 4 });
+  if (count("removal") >= 2) goals.push({ tag: "Removal", n: 1, by: 5 });
+  if (cards.some((n) => effectsOf(n).wipe)) goals.push({ tag: "Board wipe", n: 1, by: 7 });
+  if (def && def.commanders.length) goals.push({ tag: "Commander cast", n: 1, by: Math.max(2, Math.min(...def.commanders.map((n) => cardInfo(n).cmc || 0)) + 1) });
+  if (dt.combos.length) goals.push({ tag: "Combo assembled", n: 1, by: 9 });
+  goals.push({ tag: "Win condition", n: 1, by: 9 });
+  return { goals, table: [], comboFirst: true };
+}
+function planOf(name) { const n = name || devDeck().name; return plans[n] || withDeck(n, defaultPlan); }
+function editPlan(fn) { const n = devDeck().name; const p = JSON.parse(JSON.stringify(planOf(n))); fn(p); plans[n] = p; savePlans(); render(); }
+// goals after the expected table adds its part
+function effectiveGoals(plan) {
+  const g = plan.goals.map((x) => ({ ...x }));
+  for (const [k, , f] of TABLE_PRESETS) if (plan.table.includes(k)) f(g);
+  return g.filter((x) => x.n > 0);
+}
+const goalKey = (g) => `${g.tag}${g.n > 1 ? " ×" + g.n : ""} by T${g.by}`;
+
+// ---- what a card does, read from its text (approximate) ----
+const effCache = new Map();
+const NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, x: 2 };
+const num = (s) => NUM[String(s).toLowerCase()] || Number(s) || 1;
+function effectsOf(n) {
+  if (effCache.has(n)) return effCache.get(n);
+  const t = (cardInfo(n).text || "").replace(/\([^)]*\)/g, "");
+  const e = {};
+  const engine = /(at the beginning of your (upkeep|draw step|end step)|whenever)[^.]*\bdraws? (a|one|two|\d+) cards?/i.exec(t);
+  if (engine) e.engine = 1;
+  const d = /\b(?:you )?draw (a|an|one|two|three|four|five|six|seven|x|\d+) cards?/i.exec(t);
+  if (d && !engine) e.draw = num(d[1]);
+  const m = /\bmills? (a|one|two|three|four|five|six|seven|eight|nine|ten|x|\d+)( cards?)?/i.exec(t);
+  if (m) e.mill = num(m[1]);
+  if (/(destroy|exile) (all|each) (other )?(nonland permanents|creatures|artifacts|enchantments|permanents)|all creatures get -|deals? \d+ damage to each creature|return all (nonland permanents|creatures)/i.test(t)) e.wipe = true;
+  if (/return (target|a|up to \w+)[^.]*from your graveyard to (your hand|the battlefield)/i.test(t)) e.recur = true;
+  effCache.set(n, e); return e;
+}
+const planQuick = new Map();
+
+// One game per shuffle, 10 turns, on the play in a multiplayer game (draw on turn 1). Each turn:
+// draw (plus engines), play a land, then spend mana — ramp first, then tutors, then cards for
+// the goals that are due soonest, the commander, then the biggest spells. Card text drives
+// draw, mill, tutor and recursion; board wipes wait until two turns before they are due.
+function labRun(list, N = 1000, planIn) {
   const r = rng(11);
+  const { def, dt } = devDeck();
+  const plan = planIn || planOf(); const goals = effectiveGoals(plan);
+  const tagsBy = new Map();
+  const tags = (n) => { if (!tagsBy.has(n)) { const s = new Set(tagsOn(asCard(n))); if (effectsOf(n).wipe) s.add("Board wipe"); for (const k of rolesOf(n)) if (ROLE_TAG[k]) s.add(ROLE_TAG[k]); tagsBy.set(n, s); } return tagsBy.get(n); };
   const has = (n, k) => (k === "land" ? cardInfo(n).land : rolesOf(n).includes(k));
-  const { def } = devDeck();
-  const cmdCost = def && def.commanders.length ? Math.min(...def.commanders.map((n) => cardInfo(n).cmc || 0)) : 0;
-  const isGy = (n) => /Instant|Sorcery/.test(cardInfo(n).type || "");
-  const millOf = (n) => { const m = /\bmills? (one|two|three|four|five|six|seven|eight|nine|ten|\d+)/i.exec(cardInfo(n).text || ""); if (!m) return 0; const w = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }; return w[m[1].toLowerCase()] || Number(m[1]) || 0; };
-  const s = { open: 0, keep: 0, mull: 0, screw: 0, flood: 0, drop: [0, 0, 0, 0], cast: [0, 0, 0, 0], mana4: 0, ramp2: 0, tutor4: 0, gc4: 0, combo4: 0, mph: 0, cmdTurn: 0, cmdMiss: 0, gy4: 0 };
+  const cmds = def ? def.commanders : [];
+  const cmdCost = cmds.length ? Math.min(...cmds.map((n) => cardInfo(n).cmc || 0)) : 0;
+  const inDeck = dt.combos.filter((x) => x.pieces.every((q) => list.includes(q) || cmds.includes(q)));
+  const combos = inDeck.map((x) => x.pieces.filter((p) => !cmds.includes(p))).filter((p) => p.length);
+  const wins = inDeck.filter((x) => WINNING.test(x.makes || "")).map((x) => x.pieces.filter((p) => !cmds.includes(p)));
+  const comboSet = new Set(combos.flat());
+  const isSpell = (n) => /Instant|Sorcery/.test(cardInfo(n).type || "");
+  const s = { open: 0, keep: 0, mull: 0, screw: 0, flood: 0, drop: [0, 0, 0, 0], cast: [0, 0, 0, 0], mana4: 0, ramp2: 0, tutor4: 0, gc4: 0, combo4: 0, mph: 0, cmdTurn: 0, cmdMiss: 0, gy4: 0, cards4: 0, goal: goals.map(() => 0), all: 0, winT: 0, winN: 0 };
   const shuffle = (d) => { for (let j = d.length - 1; j > 0; j--) { const k = Math.floor(r() * (j + 1)); [d[j], d[k]] = [d[k], d[j]]; } return d; };
   for (let i = 0; i < N; i++) {
-    // Mulligans until the opener has 3+ lands (London style: always 7 cards; capped at 4 tries).
     let d = shuffle(list.slice()), m = 0;
     while (d.slice(0, 7).filter((n) => has(n, "land")).length < 3 && m < 4) { d = shuffle(list.slice()); m++; }
     s.mull += m;
-    d = shuffle(list.slice()); // the rest of the run uses a plain first seven, so mulligans don't skew it
-    const hand = d.slice(0, 7); let next = 7, lands = 0, ramp = 0, gy = 0, cmdT = 0;
+    d = shuffle(list.slice());
+    const hand = d.slice(0, 7); let next = 7, lands = 0, ramp = 0, engines = 0, cmdT = 0, seen = 7, winT = 0;
+    const gy = [], cast = [], count = {}, met = goals.map(() => 0);
     const ol = hand.filter((n) => has(n, "land")).length; s.open += ol; if (ol >= 2 && ol <= 5) s.keep++;
+    const draw = (k) => { for (let j = 0; j < k && next < d.length; j++) { hand.push(d[next++]); seen++; } };
+    const open = (t) => goals.map((g, gi) => [g, gi]).filter(([g, gi]) => !met[gi] && g.by >= t && (!SPECIAL_GOALS.includes(g.tag) || g.tag === "Win condition") || (!met[gi] && g.tag === "Board wipe" && g.by >= t));
+    const missingCombo = () => { let best = null; for (const c of combos) { const miss = c.filter((p) => !cast.includes(p) && !hand.includes(p)); if (miss.length && (!best || miss.length < best.length)) best = miss; } return best || []; };
+    const want = (t, pool) => { // the card a tutor or recursion goes for
+      if (plan.comboFirst) { const m = missingCombo(); const c = m.find((p) => pool.includes(p)); if (c) return c; }
+      for (const [g] of open(t).sort((x, y) => x[0].by - y[0].by)) { const c = pool.find((n) => tags(n).has(g.tag)); if (c) return c; }
+      return pool.filter((n) => !cardInfo(n).land).sort((x, y) => cardInfo(y).cmc - cardInfo(x).cmc)[0];
+    };
+    const resolve = (n, t) => {
+      const e = effectsOf(n);
+      if (e.draw) draw(e.draw);
+      if (e.engine) engines++;
+      if (e.mill) for (let j = 0; j < e.mill && next < d.length; j++) gy.push(d.splice(next, 1)[0]);
+      if (has(n, "tutor")) { const lib = d.slice(next); const c = want(t, lib); if (c) { d.splice(d.indexOf(c, next), 1); hand.push(c); } }
+      if (e.recur || has(n, "recursion")) { const c = want(t, gy); if (c) { gy.splice(gy.indexOf(c), 1); hand.push(c); } }
+      for (const k of tags(n)) count[k] = (count[k] || 0) + 1;
+      (isSpell(n) ? gy : cast).push(n);
+    };
     for (let t = 1; t <= 10; t++) {
-      if (next < d.length) hand.push(d[next++]); // multiplayer Commander: everyone draws on turn 1
+      draw(1 + engines);
       const li = hand.findIndex((n) => has(n, "land")); if (li >= 0) { hand.splice(li, 1); lands++; if (t >= 2 && t <= 4) s.drop[t - 1]++; }
       let mana = lands + ramp;
-      for (let x = hand.length - 1; x >= 0; x--) if (has(hand[x], "ramp") && cardInfo(hand[x]).cmc <= mana) { mana -= cardInfo(hand[x]).cmc; ramp++; const n = hand.splice(x, 1)[0]; gy += isGy(n) ? 1 : 0; gy += millOf(n); }
-      if (t <= 4 && hand.some((n) => !has(n, "land") && cardInfo(n).cmc > 0 && cardInfo(n).cmc <= mana)) s.cast[t - 1]++;
-      if (!cmdT && cmdCost && lands + ramp >= cmdCost) cmdT = t;
-      // spend the rest on the biggest spells that fit
-      hand.sort((a, b) => cardInfo(b).cmc - cardInfo(a).cmc);
-      for (let x = 0; x < hand.length; x++) { const n = hand[x]; const c = cardInfo(n).cmc; if (!has(n, "land") && c > 0 && c <= mana) { mana -= c; hand.splice(x--, 1); if (isGy(n)) gy++; gy += millOf(n); } }
+      const tryCast = (n) => { const c = cardInfo(n).cmc; if (cardInfo(n).land || c > mana) return false; const x = hand.indexOf(n); if (x < 0) return false; hand.splice(x, 1); mana -= c; resolve(n, t); return true; };
+      const held = (n) => { if (!tags(n).has("Board wipe")) return false; const g = goals.find((x) => x.tag === "Board wipe"); return t < (g ? g.by - 2 : 4); };
+      for (const n of hand.filter((n) => has(n, "ramp")).sort((x, y) => cardInfo(x).cmc - cardInfo(y).cmc)) if (tryCast(n)) ramp++;
+      for (const n of hand.filter((n) => has(n, "tutor"))) tryCast(n);
+      if (t <= 4 && hand.some((n) => !cardInfo(n).land && cardInfo(n).cmc > 0 && cardInfo(n).cmc <= mana)) s.cast[t - 1]++;
+      for (const [g] of open(t).sort((x, y) => x[0].by - y[0].by)) for (const n of hand.filter((n) => tags(n).has(g.tag) && !held(n))) if ((count[g.tag] || 0) < g.n) tryCast(n);
+      if (!cmdT && cmdCost && mana >= cmdCost) { mana -= cmdCost; cmdT = t; }
+      for (const n of hand.slice().sort((x, y) => cardInfo(y).cmc - cardInfo(x).cmc)) if (cardInfo(n).cmc > 0 && !held(n)) tryCast(n);
+      // goals
+      const got = (c) => c.every((p) => cast.includes(p) || hand.includes(p));
+      const assembled = combos.some(got);
+      const winGoal = goals.find((g) => g.tag === "Win condition");
+      if (!winT && (wins.some(got) || (count["Win condition"] || 0) >= (winGoal ? winGoal.n : 1))) winT = t;
+      goals.forEach((g, gi) => { if (met[gi] || t > g.by) return;
+        const ok = g.tag === "Commander cast" ? !!cmdT : g.tag === "Combo assembled" ? assembled : g.tag === "Win condition" ? !!winT : (count[g.tag] || 0) >= g.n;
+        if (ok) met[gi] = t; });
       if (t <= 4) s.mph += lands + ramp;
       if (t === 2 && ramp) s.ramp2++;
       if (t === 4) {
         if (lands < 3) s.screw++;
         if (lands + ramp >= 4) s.mana4++;
-        const seen = d.slice(0, next);
-        if (seen.some((n) => has(n, "tutor"))) s.tutor4++;
-        if (seen.some((n) => has(n, "gc"))) s.gc4++;
-        if (seen.some((n) => has(n, "combo"))) s.combo4++;
-        s.gy4 += gy;
+        const sn = d.slice(0, next).concat(gy);
+        if (sn.some((n) => has(n, "tutor"))) s.tutor4++;
+        if (sn.some((n) => has(n, "gc"))) s.gc4++;
+        if (sn.some((n) => comboSet.has(n))) s.combo4++;
+        s.gy4 += gy.length; s.cards4 += seen;
       }
     }
+    goals.forEach((g, gi) => { if (met[gi]) s.goal[gi]++; });
+    if (met.every(Boolean)) s.all++;
+    if (winT) { s.winT += winT; s.winN++; }
     if (cmdT) s.cmdTurn += cmdT; else s.cmdMiss++;
     if (d.slice(0, 13).filter((n) => has(n, "land")).length >= 8) s.flood++;
   }
   const P = (x) => x / N;
-  return { "MPH (turns 1–4)": s.mph / N / 4, "Lands in opener": s.open / N, "Keepable opener": P(s.keep), "Mulligans to a 3-land opener": s.mull / N,
+  const out = {};
+  goals.forEach((g, gi) => { const k = goalKey(g); PCT.add(k); out[k] = P(s.goal[gi]); });
+  if (goals.length) { PCT.add("Every goal on time"); out["Every goal on time"] = P(s.all); }
+  PCT.add("Win in place by T10"); out["Win in place by T10"] = P(s.winN); out["Win in place (avg turn)"] = s.winN ? s.winT / s.winN : 0;
+  return { ...out, "MPH (turns 1–4)": s.mph / N / 4, "Lands in opener": s.open / N, "Keepable opener": P(s.keep), "Mulligans to a 3-land opener": s.mull / N,
     "Commander castable (avg turn)": cmdCost ? s.cmdTurn / Math.max(1, N - s.cmdMiss) : 0,
     "Land drop T2": P(s.drop[1]), "Land drop T3": P(s.drop[2]), "Land drop T4": P(s.drop[3]),
     "Castable T2": P(s.cast[1]), "Castable T3": P(s.cast[2]), "Castable T4": P(s.cast[3]),
     "Ramp by T2": P(s.ramp2), "4+ mana on T4": P(s.mana4), "Screw by T4": P(s.screw), "Flood (8+ of 13)": P(s.flood),
-    "Tutor by T4": P(s.tutor4), "Combo piece by T4": P(s.combo4), "Game changer by T4": P(s.gc4), "Graveyard by T4": s.gy4 / N };
+    "Tutor by T4": P(s.tutor4), "Combo piece by T4": P(s.combo4), "Game changer by T4": P(s.gc4), "Graveyard by T4": s.gy4 / N, "Cards seen by T4": s.cards4 / N };
 }
 function deckStats(list) {
   const non = list.filter((n) => !cardInfo(n).land);
@@ -1190,7 +1302,43 @@ const saveStrategy = () => { try { localStorage.setItem("magicfish.strategy", JS
 // tag then tap cards. With a tag picked, cards already holding it rise to the top.
 let stratCard = null, stratTag = null;
 const asCard = (n) => ({ identity: { name: n }, types: (CARDS[n] || {}).types || [] });
+let stratMode = "plan";
 function strategyView() {
+  const sw = h("div", { class: "seg" }, [["plan", "Plan"], ["tags", "Tags"]].map(([k, l]) => h("button", { class: "segb" + (stratMode === k ? " on" : ""), onclick: () => { stratMode = k; render(); } }, l)));
+  return h("div", { class: "stratwrap" }, sw, stratMode === "plan" ? planView() : tagsView());
+}
+// how often a goal is hit: good, shaky, failing
+const band = (x) => (x >= 0.7 ? "ok" : x >= 0.4 ? "meh" : "bad");
+function planView() {
+  const { name, def } = devDeck(); if (!def) return h("div", { class: "muted" }, "—");
+  const plan = planOf(name); const eff = effectiveGoals(plan);
+  const key = name + JSON.stringify(plan);
+  if (!planQuick.has(key)) planQuick.set(key, labRun(def.cards, 400, plan));
+  const R = planQuick.get(key);
+  const tagNames = [...new Set([...SPECIAL_GOALS, ...Object.values(ROLE_TAG), ...allTags(asCard("")).flatMap(([g, subs]) => [g, ...subs.map((x) => g + "/" + x)])])].filter((t) => !["Cost", "Color balance", "Combo piece"].includes(t));
+  const step = (gi, f, d) => editPlan((p) => { p.goals[gi][f] = Math.max(f === "by" ? 1 : 1, Math.min(f === "by" ? 10 : 9, p.goals[gi][f] + d)); });
+  const effOf = (g) => eff.find((x) => x.tag === g.tag) || g;
+  const rows = plan.goals.map((g, gi) => { const e = effOf(g); return h("tr", null,
+    h("td", { class: "gtag" }, h("select", { onchange: (ev) => editPlan((p) => { p.goals[gi].tag = ev.target.value; }) }, tagNames.map((t) => h("option", { value: t, selected: t === g.tag ? "" : null }, t)))),
+    h("td", { class: "gstep" }, h("button", { onclick: () => step(gi, "n", -1) }, "−"), h("b", null, (e.n !== g.n ? e.n : g.n) + "×"), h("button", { onclick: () => step(gi, "n", 1) }, "+")),
+    h("td", { class: "gstep" }, h("button", { onclick: () => step(gi, "by", -1) }, "−"), h("b", null, "T" + e.by), h("button", { onclick: () => step(gi, "by", 1) }, "+")),
+    h("td", { class: "gpct " + band(R[goalKey(e)] || 0) }, pct(R[goalKey(e)] || 0)),
+    h("td", null, h("button", { class: "gx", "aria-label": "Remove goal", onclick: () => editPlan((p) => p.goals.splice(gi, 1)) }, "✕"))); });
+  const added = eff.filter((e) => !plan.goals.some((g) => g.tag === e.tag)).map((e) => h("tr", { class: "fromtable" },
+    h("td", { class: "gtag" }, e.tag), h("td", { class: "gstep" }, h("b", null, e.n + "×")), h("td", { class: "gstep" }, h("b", null, "T" + e.by)), h("td", { class: "gpct " + band(R[goalKey(e)] || 0) }, pct(R[goalKey(e)] || 0)), h("td", null, "")));
+  return h("div", { class: "plan" },
+    h("div", { class: "planhead" }, h("span", null, "Win in place"), h("b", null, R["Win in place (avg turn)"] ? "T" + R["Win in place (avg turn)"].toFixed(1) : "—"), h("span", null, "by T10"), h("b", null, pct(R["Win in place by T10"])), h("span", null, "All goals"), h("b", null, pct(R["Every goal on time"] || 0))),
+    !def.cards.some((n) => tagsOn(asCard(n)).includes("Win condition")) && !devDeck().dt.combos.some((x) => WINNING.test(x.makes || "") && x.pieces.every((q) => def.cards.includes(q) || def.commanders.includes(q)))
+      ? h("button", { class: "chip warn", onclick: () => { stratMode = "tags"; stratTag = "Win condition"; stratCard = null; render(); } }, "No win line known — tag your win cards") : null,
+    h("table", { class: "goals" }, h("tr", null, h("th", null, "Goal"), h("th", null, "Cards"), h("th", null, "By"), h("th", null, "Hit"), h("th", null, "")), rows, added),
+    h("button", { class: "stt add", onclick: () => editPlan((p) => p.goals.push({ tag: "Removal", n: 1, by: 5 })) }, "+ Goal"),
+    h("div", { class: "plansub" }, "Expected table"),
+    h("div", { class: "chips" }, TABLE_PRESETS.map(([k, label]) => h("button", { class: "chip" + (plan.table.includes(k) ? " on" : ""), onclick: () => editPlan((p) => { const i = p.table.indexOf(k); i < 0 ? p.table.push(k) : p.table.splice(i, 1); }) }, label))),
+    h("div", { class: "plansub" }, "Tutors and recursion fetch"),
+    h("div", { class: "chips" }, h("button", { class: "chip" + (plan.comboFirst ? " on" : ""), onclick: () => editPlan((p) => { p.comboFirst = !p.comboFirst; }) }, "Missing combo piece first"), h("span", { class: "muted small" }, "then the goal due soonest")),
+    plans[name] ? h("button", { class: "stt add", onclick: () => { delete plans[name]; savePlans(); render(); } }, "Reset to default plan") : null);
+}
+function tagsView() {
   const { name, def } = devDeck();
   if (!def) return h("div", { class: "muted" }, "—");
   const names = [...new Set([...(def.commanders || []), ...def.cards])];
@@ -1437,19 +1585,20 @@ function benchView() {
 let simResult = null;
 let simOthers = null; // null = default: the swapped version when you have swaps
 const SWAPPED = "__swapped";
-const SIM_GROUPS = [
+const SIM_GROUPS_BASE = [
   ["Deck", [["Cards", "Lands"], ["Avg cost (spells)", "Commander castable (avg turn)"], ["Creatures", "Artifacts"], ["Enchantments", "Instants"], ["Sorceries", "Known combos intact"], ["Bracket (estimate)", "Game changers"], ["Two-card combos", null]]],
   ["Roles", [["Ramp", "Card draw"], ["Tutor", "Removal"], ["Protection", "Storm"], ["Graveyard hate", "Recursion"], ["Buff", "Interaction"], ["Group hug", "Mill"], ["Life gain", "ETB"], ["LTB", "Triggered"]]],
   ["Opener", [["Lands in opener", "Keepable opener"], ["Mulligans to a 3-land opener", "MPH (turns 1–4)"]]],
   ["Turns", [["Land drop T2", "Castable T2"], ["Land drop T3", "Castable T3"], ["Land drop T4", "Castable T4"]]],
-  ["By turn 4", [["Ramp by T2", "4+ mana on T4"], ["Screw by T4", "Flood (8+ of 13)"], ["Tutor by T4", "Combo piece by T4"], ["Game changer by T4", "Graveyard by T4"]]],
+  ["By turn 4", [["Ramp by T2", "4+ mana on T4"], ["Screw by T4", "Flood (8+ of 13)"], ["Tutor by T4", "Combo piece by T4"], ["Game changer by T4", "Graveyard by T4"], ["Cards seen by T4", null]]],
 ];
 const simFold = new Set();
 const SIMCOL = ["#f2ead6", "#9fd3ff", "#f2b53c", "#8bd450", "#ff8ad1"];
 const simCache = new Map();
 function simRows(name) {
-  if (name === SWAPPED) { const list = swappedList(); return { ...deckStats(list), ...labRun(list) }; }
-  return withDeck(name, () => { const def = devDeck().def; return def ? { ...deckStats(def.cards), ...labRun(def.cards) } : null; });
+  const plan = planOf();
+  if (name === SWAPPED) { const list = swappedList(); return { ...deckStats(list), ...labRun(list, 1000, plan) }; }
+  return withDeck(name, () => { const def = devDeck().def; return def ? { ...deckStats(def.cards), ...labRun(def.cards, 1000, plan) } : null; });
 }
 function simView() {
   const { def, name } = devDeck(); if (!def) return h("div", { class: "muted" }, "No deck data");
@@ -1469,6 +1618,9 @@ function simView() {
   const legend = h("div", { class: "simkeys" }, cols.map((x, i) => h("span", { class: "simkey", style: `--c:${SIMCOL[i]}` }, h("b", null, "ABCDE"[i]), " ", label(x),
     i ? h("button", { class: "kx", "aria-label": "Remove " + label(x), onclick: () => setOthers(others.filter((o) => o !== x)) }, "✕") : null)));
   const A = rows[0];
+  const gk = effectiveGoals(planOf(name)).map(goalKey).concat(["Every goal on time", "Win in place by T10", "Win in place (avg turn)"]);
+  const pairsOf = (ks) => { const o = []; for (let i = 0; i < ks.length; i += 2) o.push([ks[i], ks[i + 1] || null]); return o; };
+  const SIM_GROUPS = [["Plan", pairsOf(gk)], ...SIM_GROUPS_BASE];
   const head = (g) => h("button", { class: "simgroup", onclick: () => { simFold.has(g) ? simFold.delete(g) : simFold.add(g); render(); } }, simFold.has(g) ? "▸ " : "▾ ", g);
   const body = cols.length > 1
     // Comparing: each group's left-hand results, then its right-hand ones, so related rows stack.
@@ -1545,6 +1697,7 @@ function allTags(c) {
   for (const label of Object.values(ROLE_TAG)) groups.push([label, []]);
   const partners = [...new Set([...dt.combos, ...(dt.near || [])].filter((x) => x.pieces.includes(n)).flatMap((x) => x.pieces).filter((p) => p !== n))];
   groups.push(["Combo piece", partners]);
+  groups.push(["Win condition", []]);
   const mine = userTags[deck] || {};
   groups.push(["Theme", mine.Theme || []]);
   for (const [g, subs] of Object.entries(mine)) if (!groups.some(([x]) => x === g)) groups.push([g, subs]);
