@@ -203,6 +203,7 @@ function botTargets(inp, gv, seat) {
 
 // Answers for seats nobody is piloting. "passive" never does anything it can avoid;
 // "bot" plays lands and spells at random and attacks. Neither is a real opponent.
+let again = false; // set when the same prompt comes straight back, to answer it differently
 function autoAnswer(inp, gv, seat, mode, repeatedPay) {
   const who = gv.players[seat] ? gv.players[seat].name : "Seat " + (seat + 1);
   const bot = mode === "bot";
@@ -247,7 +248,13 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
       const n = Math.max(inp.minTotal, bot ? Math.min(1, inp.maxTotal) : 0);
       return { type: "selectionDecision", chosenIndices: [...Array(Math.min(n, inp.options.length)).keys()] };
     }
-    case "chooseCards": return { type: "chooseCardsDecision", chosenCardIds: inp.cards.slice(0, inp.min).map((c) => c.id) };
+    case "chooseCards": {
+      // A bot searching or picking what to get takes as many as it may; otherwise (discard,
+      // sacrifice, exile) as few as it must. Asked the very same thing again, it takes the most.
+      const getting = bot && /search|library|reveal|hand|battlefield|return/i.test((inp.presentation && inp.presentation.description) || "");
+      const n = getting || again ? Math.max(inp.min, inp.max) : inp.min;
+      return { type: "chooseCardsDecision", chosenCardIds: inp.cards.slice(0, n).map((c) => c.id) };
+    }
     case "chooseColor": { const o = {}; o[inp.validColors[0]] = inp.amount; return { type: "colorDecision", chosenColors: o }; }
     case "chooseNumber": return { type: "numberDecision", chosenNumber: inp.min };
     case "scry": return { type: "scryDecision", zoneCardIds: inp.zones.map((z, i) => (i === 0 ? inp.cards.map((c) => c.id) : [])) };
@@ -266,6 +273,7 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
 const pt0 = (gv) => playerTurn(gv);
 // Run the game forward until a human seat has a real decision, or the game ends.
 const recent = [];
+let lastSig = "", sameCount = 0;
 function advance() {
   let lastPay = null;
   for (let i = 0; i < 3000; i++) {
@@ -277,6 +285,11 @@ function advance() {
     }
     const inp = view.prompt.input;
     const mode = seats[seat];
+    const sig = seat + "|" + inp.type + "|" + JSON.stringify(inp.presentation || "") + "|" + (inp.cards || inp.candidates || inp.options || []).length + "|" + gv.turn + "|" + gv.step;
+    // choices (not ordinary priority or paying) that come straight back unchanged
+    const choice = !/^(chooseAction|payManaCost)$/.test(inp.type);
+    sameCount = choice && sig === lastSig ? sameCount + 1 : 0; lastSig = sig; again = sameCount >= 3;
+    if (sameCount >= 12 && seats[seat] !== "human") throw new Error(`A bot got stuck answering the same choice (${inp.type}: ${(inp.presentation && inp.presentation.description) || ""}) on turn ${gv.turn}.`);
     recent.push(`${gv.players[seat] ? gv.players[seat].name : "seat " + seat} (${mode}) ${inp.type}${inp.type === "chooseAction" ? "" : ""} T${gv.turn} ${gv.step}${gv.stack.length ? " stack " + gv.stack.length : ""}`);
     if (recent.length > 60) recent.shift();
     // Every human seat has lost: the rest is bots playing each other; stop here.

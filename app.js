@@ -294,6 +294,54 @@ async function resumeGame(g) {
   render();
 }
 
+// ---------- what just resolved ----------
+// When stack items leave the stack, compare the table before and after and say what changed:
+// life, counters, mana, cards drawn or milled, permanents in and out, new triggers.
+let resolvedNote = null;
+function whatResolved(b, a) {
+  const gone = b.stack.filter((s) => !a.stack.some((x) => x.id === s.id));
+  if (!gone.length) return null;
+  const lines = [];
+  const pname = (g, id) => (g.players.find((p) => p.id === id) || {}).name || "";
+  const zone = (g, kind) => { const m = new Map(); for (const z of g.zones) if (z.zone === kind) for (const c of z.cards) m.set(c.id, { ...c, owner: z.ownerId || c.ownerId }); return m; };
+  const count = (g, kind, pid) => g.zones.filter((z) => z.zone === kind && z.ownerId === pid).reduce((n, z) => n + (z.count != null ? z.count : z.cards.length), 0);
+  for (const p of a.players) {
+    const q = b.players.find((x) => x.id === p.id); if (!q) continue;
+    const who = p.id === me() ? "You" : p.name;
+    if (p.life !== q.life) lines.push(`${who}: ${p.life - q.life > 0 ? "+" : ""}${p.life - q.life} life (${p.life})`);
+    const added = Object.entries(p.manaPool || {}).map(([c, n]) => [c, n - ((q.manaPool || {})[c] || 0)]).filter(([, n]) => n > 0);
+    if (added.length) lines.push(`${who}: added ${added.map(([c, n]) => (n > 1 ? n + "×" : "") + "{" + c + "}").join(" ")}`);
+    const dh = count(a, "hand", p.id) - count(b, "hand", p.id), dl = count(a, "library", p.id) - count(b, "library", p.id), dg = count(a, "graveyard", p.id) - count(b, "graveyard", p.id);
+    if (dl < 0 && dh > 0) lines.push(`${who}: drew ${Math.min(dh, -dl)}`);
+    if (dl < 0 && dg > 0 && dh <= 0) lines.push(`${who}: ${-dl} from library to graveyard`);
+  }
+  const B = zone(b, "battlefield"), A = zone(a, "battlefield");
+  const entered = [...A.values()].filter((c) => !B.has(c.id)), left = [...B.values()].filter((c) => !A.has(c.id));
+  const group = (cs) => { const m = new Map(); for (const c of cs) { const k = c.identity.name + (c.identity.isToken && !/token/i.test(c.identity.name) ? " token" : ""); m.set(k, (m.get(k) || 0) + 1); } return [...m.entries()].map(([n, k]) => (k > 1 ? k + "× " : "") + n).join(", "); };
+  if (entered.length) lines.push("Entered: " + group(entered));
+  if (left.length) lines.push("Left the battlefield: " + group(left));
+  const CNT = { P1P1: "+1/+1", M1M1: "−1/−1" };
+  const tapped = [], untapped = [];
+  for (const c of A.values()) {
+    const o = B.get(c.id); if (!o) continue;
+    for (const k of new Set([...Object.keys(c.counters || {}), ...Object.keys(o.counters || {})])) {
+      const d = ((c.counters || {})[k] || 0) - ((o.counters || {})[k] || 0);
+      if (d) lines.push(`${c.identity.name}: ${d > 0 ? "+" : "−"}${Math.abs(d)} ${CNT[k] || k.toLowerCase()} counter${Math.abs(d) > 1 ? "s" : ""} (now ${(c.counters || {})[k] || 0})`);
+    }
+    if (c.power != null && (c.power !== o.power || c.toughness !== o.toughness)) lines.push(`${c.identity.name}: ${o.power}/${o.toughness} → ${c.power}/${c.toughness}`);
+    if (c.tapped !== o.tapped) (c.tapped ? tapped : untapped).push(c);
+  }
+  if (untapped.length) lines.push("Untapped: " + group(untapped));
+  if (tapped.length) lines.push("Tapped: " + group(tapped));
+  const fresh = a.stack.filter((s) => !b.stack.some((x) => x.id === s.id));
+  if (fresh.length) lines.push("Triggered: " + fresh.map((s) => s.identity.name).join(", "));
+  return { names: gone.map((s) => s.identity.name), lines: lines.slice(0, 12) };
+}
+function resolvedBox() {
+  return h("div", { class: "resolved" }, h("div", { class: "rhead" }, h("b", null, "Resolved: " + resolvedNote.names.join(", ")), h("button", { class: "rx", "aria-label": "Dismiss", onclick: (e) => { e.stopPropagation(); resolvedNote = null; render(); } }, "✕")),
+    resolvedNote.lines.map((l) => h("div", { class: "rline" }, l)));
+}
+
 // ---------- answering prompts ----------
 async function answer(output, note, extra) {
   if (busy || !cur || !cur.prompt) return;
@@ -301,7 +349,9 @@ async function answer(output, note, extra) {
   busy = true; sheet = null; render();
   try {
     if (note) log.push(`Turn ${turnsOf(gv().activePlayerId) || 1}: ${playerName(cur.seat)} — ${note}`);
+    const before = cur.state.gameView;
     cur = await call("respond", { seat: cur.seat, promptId: p.promptId, type: p.input.type, output });
+    resolvedNote = whatResolved(before, cur.state.gameView);
     if (saved) saved.events.push({ type: p.input.type, output, ...(extra || {}) });
     takeLog();
     saveGame();
@@ -831,7 +881,7 @@ function renderTable() {
     dev ? devPanel() : o ? half(o.id, true) : null,
     dev && devWide() ? null : h("div", { class: "divider" }),
     dev && devWide() ? null : half(mine, false),
-    stack,
+    stack || (resolvedNote && resolvedNote.lines.length ? h("div", { class: "stackbox resolvedonly" }, resolvedBox()) : null),
     panel);
   // Top to bottom: what you look at, then information, then the phase, then the buttons.
   const tabs = renderTabs();
@@ -889,8 +939,17 @@ function stackPane(g) {
   const top = items[0];
   return h("div", { class: "stackbox" + (top && top.controllerId === me() ? " mineTop" : "") },
     h("div", { class: "sthead" }, h("b", null, "Stack")),
-    items.map((s, i) => h("button", { class: "stackitem" + (i === 0 ? " top" : "") + (pickCls(s).cls ? " " + pickCls(s).cls : ""), onclick: () => pickTap(s) || openCard(s) },
-      h("span", { class: "muted" }, who(s) + (s.kind === "ability" || s.isAbility ? " · ability of" : " · casting")), h("b", null, s.identity ? s.identity.name : "Ability"))),
+    // each item: the card's picture and its full rules text (an ability shows the ability's text
+    // when the engine gives it, else the card's); tap for the card large
+    items.map((s, i) => { const n = s.identity ? s.identity.name : ""; const ci = cardInfo(n); const abil = s.kind === "ability" || s.isAbility;
+      const text = s.text || ci.text || "";
+      const tg = (s.targets || []).map((t) => nameOf(t.id)).filter((x) => x && x !== "Unknown card");
+      return h("button", { class: "stackitem" + (i === 0 ? " top" : "") + (pickCls(s).cls ? " " + pickCls(s).cls : ""), onclick: () => pickTap(s) || openCard(s) },
+        ci.img ? h("img", { class: "stimg", src: ci.img, alt: "", loading: "lazy", onerror: (e) => e.target.remove() }) : null,
+        h("span", { class: "sttext" }, h("span", { class: "muted" }, who(s) + (abil ? " · ability of" : " · casting")), h("b", null, n || "Ability"), ci.type ? h("small", { class: "sttype" }, (ci.mc ? ci.mc + " · " : "") + ci.type) : null,
+          text ? h("span", { class: "oracle" }, text) : null,
+          tg.length ? h("small", { class: "sttargets" }, "→ " + tg.join(", ")) : null)); }),
+    resolvedNote && resolvedNote.lines.length ? resolvedBox() : null,
     mineToAnswer ? h("div", { class: "row acts" },
       h("button", { class: "btn gold", style: "flex:1", onclick: () => answer({ type: "pass", exhaustStack: false }) }, items.length > 1 ? "Resolve top" : "Let it resolve"),
       canRespond ? h("button", { class: "btn", onclick: openHandPanel }, "Respond…") : null) : null);
