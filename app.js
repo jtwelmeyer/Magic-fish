@@ -849,7 +849,7 @@ function renderTable() {
   tabs.prepend(...moved);
   if (!(dev && devWide())) tabs.prepend(h("button", { class: "btn handbtn", onclick: openHandPanel, }, "Hand ", h("b", null, sortedHand().length)));
   const bf = battlefieldOf(mine);
-  const stats = dev ? h("span", { class: "gstats" }, `Lands ${bf.filter((c) => (c.types || []).includes("Land")).length} · Perms ${bf.length} · Grave ${zoneCount("graveyard", mine)}`) : null;
+  const stats = dev ? h("span", { class: "gstats" }, `Lands ${bf.filter((c) => (c.types || []).includes("Land")).length} · Perms ${bf.length} · Grave ${zoneCount("graveyard", mine)}`) : h("span", { class: "gstats you" }, "You · " + ((playerById(mine) || {}).name || ""));
   const phase = h("div", { class: "phasebar" + (busy ? " busy" : "") }, where, stats, h("span", { class: "life" }, `${(playerById(mine) || {}).life} life`));
   // Buttons sit closest to the battlefield; information below them.
   // The swap lab is deck building, not play: it takes the bars below too.
