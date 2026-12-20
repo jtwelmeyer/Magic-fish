@@ -1389,12 +1389,12 @@ function tagsView() {
   const rows = order.map((n) => h("div", { class: "srow" + (stratCard === n ? " sel" : "") + (stratTag && has(n, stratTag) ? " hit" : "") },
     nameTile(n, () => { if (stratTag) flip(n, stratTag); else { stratCard = stratCard === n ? null : n; render(); } }),
     h("div", { class: "stags" }, tagsOn(asCard(n)).filter((k) => !SLOT_ONLY.includes(k)).map((k) => h("button", { class: "stag" + (k === stratTag ? " on" : ""), onclick: () => flip(n, k) }, k.replace("/", " · "))))));
-  const list = h("div", { class: "stlist" }, tags.map((k) => h("button", {
+  const list = h("div", { class: "stlist", "data-keep": "strat-tags" }, tags.map((k) => h("button", {
     class: "stt" + (k === stratTag ? " on" : "") + (stratCard && has(stratCard, k) ? " has" : "") + (k.includes("/") ? " sub" : ""),
     onclick: () => { if (stratCard) flip(stratCard, k); else { stratTag = stratTag === k ? null : k; render(); } },
   }, h("span", null, k.includes("/") ? k.split("/")[1] : k), h("b", null, count(k)))),
     h("button", { class: "stt add", onclick: addNew }, "+ New tag"));
-  return h("div", { class: "strat" }, h("div", { class: "scards" }, rows), list);
+  return h("div", { class: "strat" }, h("div", { class: "scards", "data-keep": "strat-cards" }, rows), list);
 }
 
 // ---- one search box, Scryfall-style ----
@@ -1580,9 +1580,9 @@ function labLists() {
     h("div", { class: "swapbar" },
       h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Deck"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)), tagLine(downs, "▼")),
       h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Swap"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), tagLine(ups, "▲"), search, filterBtn, labFiltersOpen ? quickFilters() : null)),
-    h("div", { class: "bcol" },
+    h("div", { class: "bcol", "data-keep": "lab-deck" },
       h("div", { class: "bgrid" }, outs.map((n) => tile(n, sw.out.includes(n), () => { toggleIn(sw.out, n); render(); }, "OUT")))),
-    h("div", { class: "bcol" },
+    h("div", { class: "bcol", "data-keep": "lab-swap" },
       h("div", { class: "bgrid" }, shown.map((n) => tile(n, sw.in.includes(n), () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, "IN")),
         ins.length > shown.length ? h("div", { class: "muted" }, `${ins.length - shown.length} more — narrow with roles or search`) : null)));
 }
@@ -1714,7 +1714,7 @@ function devPanel() {
   const labActs = devTab === "lab" ? h("div", { class: "row acts" },
     h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3 || !(swapOf().in.length || swapOf().out.length), onclick: () => { runCompare(); openCompare(); } }, "Compare"),
     swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; s.auto = {}; intents[devDeck().name] = {}; saveIntent(); saveSide(); compare = null; render(); } }, "Clear") : null) : null;
-  return h("div", { class: "devpanel" + (devWide() ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab"), tab("sim", "Sim")), h("div", { class: "devbody" }, body), labActs);
+  return h("div", { class: "devpanel" + (devWide() ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab"), tab("sim", "Sim")), h("div", { class: "devbody", "data-keep": "dev-" + devTab }, body), labActs);
 }
 
 // ---------- slot performance (dev mode card view) ----------
@@ -2363,6 +2363,8 @@ function render() {
   const hFromRight = hr ? hr.scrollWidth - hr.clientWidth - hr.scrollLeft : 0;
   const rowScroll = {};
   const tr = document.getElementById("trayrow"); const trScroll = tr ? tr.scrollLeft : 0;
+  // scroll areas marked data-keep stay where they were across re-renders
+  const kept = {}; document.querySelectorAll("[data-keep]").forEach((el) => { kept[el.dataset.keep] = el.scrollTop; });
   document.querySelectorAll(".frow, .drawer").forEach((r) => { rowScroll[r.id] = r.scrollLeft; });
   if (cur && cur.state !== lastState) { lastState = cur.state; watchMill(); }
   if (cur && !cur.over) focusPick();
@@ -2375,6 +2377,7 @@ function render() {
   const hr2 = document.getElementById("handrow");
   if (hr2) hr2.scrollLeft = hr2.scrollWidth - hr2.clientWidth - hFromRight;
   fitDrawers();
+  document.querySelectorAll("[data-keep]").forEach((el) => { if (el.dataset.keep in kept) el.scrollTop = kept[el.dataset.keep]; });
   document.querySelectorAll(".frow, .drawer").forEach((r) => { if (r.id in rowScroll) r.scrollLeft = rowScroll[r.id]; });
   const tr2 = document.getElementById("trayrow"); if (tr2) tr2.scrollLeft = tray && tray.fresh ? tr2.scrollWidth : trScroll;
   const car2 = document.getElementById("carousel");
