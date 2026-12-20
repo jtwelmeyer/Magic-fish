@@ -156,6 +156,27 @@ function deleteUserDeck(nm) {
   for (const s of setup.seats) if (s.deck === nm) s.deck = DECKS[0].name;
   saveSetup(); render();
 }
+// A deck as text ManaBox (and Arena, Moxfield, Archidekt…) imports: "1 Card Name" per line,
+// with Commander / Companion / Deck section headers.
+function deckText(d) {
+  const lines = (list) => { const m = new Map(); for (const n of list) m.set(n, (m.get(n) || 0) + 1); return [...m.entries()].map(([n, q]) => `${q} ${n}`); };
+  return [ "Commander", ...lines(d.commanders), "", ...(d.companion ? ["Companion", `1 ${d.companion}`, ""] : []), "Deck", ...lines(d.cards) ].join("\n") + "\n";
+}
+async function exportDeck(name) {
+  const d = DECKS.find((x) => x.name === name); if (!d) return;
+  const text = deckText(d);
+  const file = new File([text], name.replace(/[^\w .-]+/g, "") + ".txt", { type: "text/plain" });
+  try {
+    // the share sheet: "Save to Files", or send straight to ManaBox where it offers to open .txt
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  try { await navigator.clipboard.writeText(text); toast("Deck list copied — in ManaBox: Decks → + → Import → paste"); }
+  catch (e) { const a2 = document.createElement("a"); a2.href = URL.createObjectURL(file); a2.download = file.name; a2.click(); }
+}
+async function copyDeck(name) {
+  const d = DECKS.find((x) => x.name === name); if (!d) return;
+  try { await navigator.clipboard.writeText(deckText(d)); toast("Deck list copied — in ManaBox: Decks → + → Import → paste"); } catch (e) { toast("Could not copy"); }
+}
 function deckLabel(d) { return `${d.name} — ${d.commanders.join(" + ")}${d.colors ? " (" + d.colors + ")" : ""}`; }
 function renderSetup(progress) {
   const seats = setup.seats;
@@ -168,6 +189,7 @@ function renderSetup(progress) {
       h("label", { for: "deck" + i }, "Deck",
         h("select", { id: "deck" + i, onchange: (e) => { s.deck = e.target.value; saveSetup(); render(); } },
           DECKS.map((d) => h("option", { value: d.name, selected: d.name === s.deck }, deckLabel(d))))),
+      h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => copyDeck(s.deck) }, "Copy list"), h("button", { class: "btn ghost", onclick: () => exportDeck(s.deck) }, "Share .txt")),
       userDecks.some((d) => d.name === s.deck) ? h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => renameUserDeck(s.deck) }, "Rename deck"), h("button", { class: "btn ghost", onclick: () => deleteUserDeck(s.deck) }, "Delete deck")) : null,
       h("label", { for: "mode" + i }, "Who plays it",
         h("select", { id: "mode" + i, onchange: (e) => { s.mode = e.target.value; saveSetup(); } },
