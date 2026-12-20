@@ -1538,7 +1538,7 @@ function labRoles() {
   return h("div", { class: "oddsgrid" }, table([...ROLE, ...ROLE3.slice(0, 2)]), table([...ROLE2, ...ROLE3.slice(2)]));
 }
 let labQuery = "";
-let labFiltersOpen = false;
+let labFiltersOpen = false, labRolesOpen = false;
 function labLists() {
   const { def, dt, name } = devDeck(); const sw = swapOf(); const v = votes[name] || {};
   const ints = intents[name] || {};
@@ -1705,7 +1705,9 @@ function devPanel() {
     body = simView();
   } else {
     const sw = swapOf(), diff = sw.in.length - sw.out.length;
-    body = [labRoles(),
+    const ints = intents[devDeck().name] || {}; const nOn = Object.values(ints).filter(Boolean).length;
+    body = [h("button", { class: "fbtn" + (nOn ? " on" : ""), onclick: () => { labRolesOpen = !labRolesOpen; render(); } }, (labRolesOpen ? "▾ " : "▸ ") + "Roles" + (nOn ? ` (${nOn})` : "")),
+      labRolesOpen ? labRoles() : null,
       diff ? h("div", { class: "devsub" + (Math.abs(diff) > 3 ? " warnline" : "") }, `Deck would be ${99 + diff} cards` + (Math.abs(diff) > 3 ? " — keep within 3 of 99 to compare" : " — results are approximate")) : null,
       labLists()];
   }
