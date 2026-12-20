@@ -2240,7 +2240,12 @@ function openZone(zone, pid) {
 
 // ---------- the decision dock ----------
 function ensureSel(init) { const id = cur.prompt.promptId; if (selFor !== id) { selFor = id; sel = init(); } return sel; }
-function pres(inp) { const p = inp.presentation || {}; return [h("div", { class: "ask" }, p.title || "Choose"), p.description ? h("div", { class: "sub" }, mana(p.description)) : null, p.text ? h("div", { class: "sub" }, mana(p.text)) : null]; }
+// The card whose effect is asking, beside the title; tap it to see the card.
+function srcTag() {
+  const sc = cur && cur.prompt && cur.prompt.sourceCard; if (!sc || !sc.identity) return null;
+  return h("button", { class: "srctag", onclick: (e) => { e.stopPropagation(); openNameCard(sc.identity.name); } }, "· " + sc.identity.name);
+}
+function pres(inp) { const p = inp.presentation || {}; return [h("div", { class: "ask" }, p.title || "Choose", srcTag()), p.description ? h("div", { class: "sub" }, mana(p.description)) : null, p.text ? h("div", { class: "sub" }, mana(p.text)) : null]; }
 function pickRow(label, small, on, onclick) { return h("button", { class: "pick" + (on ? " on" : ""), onclick }, h("span", null, label, small ? h("small", null, small) : null), h("span", null, on ? "✓" : "")); }
 function cardSmall(id) { const c = allVisible().get(id); if (!c) return ""; const who = (playerById(c.controllerId) || {}).name || ""; return [c.power != null ? `${c.power}/${c.toughness} · ` : "", who, c.zone && c.zone !== "battlefield" ? " · " + c.zone : ""].join(""); }
 function stepper(value, min, max, onchange) {
@@ -2450,7 +2455,8 @@ function renderDock() {
     case "scry": {
       const s = ensureSel(() => ({ at: Object.fromEntries(inp.cards.map((c) => [c.id, 0])) }));
       const p = inp.presentation || {};
-      return D(h("div", { class: "ask" }, /scry/i.test(p.description || "") ? p.description : "Scry " + inp.cards.length), h("div", { class: "sub" }, p.title || "Arrange cards"),
+      // title: what it is (Scry 1, Surveil 1…) and the card that caused it
+      return D(h("div", { class: "ask" }, /scry|surveil/i.test(p.description || "") ? p.description : "Scry " + inp.cards.length, srcTag()),
         h("div", { class: "list" }, inp.cards.map((c) => h("div", { class: "list" },
           h("div", { class: "row" }, inp.zones.map((z, i) => h("button", { class: "btn" + (s.at[c.id] === i ? " on" : ""), onclick: () => { s.at[c.id] = i; render(); } }, ZONE_WORD[z] || z))),
           tile(c, { full: true, noActs: true })))),
