@@ -1310,7 +1310,7 @@ function combosView() {
       const deckRow = (card, xs, cls) => [h("span", { class: "cn deckcard" }, card), !comboByCard && (groups.get(card) || []).length > xs.length ? h("small", { class: "more" }, `+${groups.get(card).length - xs.length} other`) : null];
       return [
         h("button", { class: "cl1" + (comboByCard && ready(top) ? " have" : ""), onclick: () => { tOpen ? comboOpen.delete(tk) : comboOpen.add(tk); render(); } }, h("span", { class: "fold" }, tOpen ? "▾" : "▸"),
-          comboByCard ? deckRow(top, uniq) : h("span", { class: "cn" }, top), tally(uniq)),
+          comboByCard ? deckRow(top, uniq) : h("span", { class: "cn" }, top), comboByCard ? h("small", { class: "tally" }, uniq.length) : tally(uniq)),
         tOpen ? subs.map(([sub, xs]) => {
           const ck = tk + "|" + sub, cOpen = !comboTypeShut.has(ck);
           return [
