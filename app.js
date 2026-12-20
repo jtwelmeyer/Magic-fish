@@ -192,12 +192,14 @@ function renderSetup(progress) {
       h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => copyDeck(s.deck) }, "Copy list"), h("button", { class: "btn ghost", onclick: () => exportDeck(s.deck) }, "Share .txt")),
       userDecks.some((d) => d.name === s.deck) ? h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => renameUserDeck(s.deck) }, "Rename deck"), h("button", { class: "btn ghost", onclick: () => deleteUserDeck(s.deck) }, "Delete deck")) : null,
       h("label", { for: "mode" + i }, "Who plays it",
-        h("select", { id: "mode" + i, onchange: (e) => { s.mode = e.target.value; saveSetup(); } },
+        h("select", { id: "mode" + i, onchange: (e) => { s.mode = e.target.value; saveSetup(); render(); } },
           [["human", "You"], ["bot", "Bot"], ["passive", "Idle"]]
             .map(([v, t]) => h("option", { value: v, selected: v === s.mode }, t)))),
       seats.length > 1 ? h("button", { class: "btn ghost", onclick: () => { seats.splice(i, 1); saveSetup(); render(); } }, "Remove this seat") : null)),
     h("div", { class: "row" },
       seats.length < 4 ? h("button", { class: "btn", onclick: () => { seats.push({ deck: DECKS[seats.length % DECKS.length].name, mode: "human" }); saveSetup(); render(); } }, "Add a seat") : null),
+    // who plays which seat, at a glance before dealing
+    !progress && !solo ? h("div", { class: "seatsum" }, seats.map((s, i) => h("span", { class: "ss " + s.mode }, `${i + 1}: ${s.mode === "human" ? "You" : s.mode === "bot" ? "Bot" : "Idle"}`))) : null,
     progress ? null : h("button", { class: "btn gold", onclick: startGame }, solo ? "Deal a goldfish game" : "Deal the game"));
 }
 
