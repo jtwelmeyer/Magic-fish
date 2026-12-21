@@ -2246,7 +2246,9 @@ function pickInfo() {
         if (inp.maxTargets === 1 && s.ids.length === 1) return confirm();
         render();
       },
-      done: s.ids.length >= inp.minTargets && inp.maxTargets > 1 ? confirm : null,
+      // "up to one" target: finishing with none chosen is a real choice, so offer it
+      done: s.ids.length >= inp.minTargets && (inp.maxTargets > 1 || inp.minTargets === 0) ? confirm : null,
+      others: inp.candidates.filter((t) => t.kind !== "player" && !allVisible().has(t.id) && !gv().stack.some((x) => x.id === t.id)).map((t) => t.id),
       cancel: inp.cancellable ? () => answer({ type: "cancel" }) : null,
       label: (id) => (playerById(id) || {}).name || nameOf(id) };
   }
@@ -2262,8 +2264,11 @@ function pickBar() {
     h("button", { class: "pickname", onclick: () => { if (p.sourceId) { const c = allVisible().get(p.sourceId); if (c) openCombatCard(c); } } },
       h("b", null, p.name), h("span", null, p.multi ? `Pick targets ${n}/${p.max}` : "Pick target")),
     p.players.length ? h("div", { class: "row wrap" }, p.players.map((id) => h("button", { class: "btn tgt" + (p.chosen.has(id) ? " on" : ""), onclick: () => p.pick(id) }, id === me() ? "You" : p.label(id)))) : null,
+    // targets that are not on the table or the stack (so there is nothing to tap): buttons
+    p.others && p.others.length ? h("div", { class: "row wrap" }, p.others.map((id) => h("button", { class: "btn tgt" + (p.chosen.has(id) ? " on" : ""), onclick: () => p.pick(id) }, p.label(id)))) : null,
+    p.cands.size === 0 ? h("div", { class: "muted small" }, "Nothing can be targeted.") : null,
     p.done || p.cancel ? h("div", { class: "row acts" },
-      p.done ? h("button", { class: "btn gold", onclick: p.done }, "Done") : null,
+      p.done ? h("button", { class: "btn gold", onclick: p.done }, n === 0 ? "No target" : "Done") : null,
       p.cancel ? h("button", { class: "btn", onclick: p.cancel }, "Cancel") : null) : null);
 }
 // Bring the targets into view: the opponent who has them, and the tray they sit in.
