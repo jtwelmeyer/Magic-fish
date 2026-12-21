@@ -114,7 +114,7 @@ with sync_playwright() as p:
             g = pg.query_selector(".sheethead .btn.gold")
             if g: g.click(); pg.wait_for_timeout(350); continue
             pg.click('.sheet button:text-is("Close")')
-        if "table" not in shots and len(pg.query_selector_all(".half.mine .mini")) >= 6:
+        if "table" not in shots and len(pg.query_selector_all(".half.mine .mini")) >= 6 and not pg.query_selector(".stackbox"):
             shots.add("table"); pg.screenshot(path=out + "/2 Table.png")
             m = pg.query_selector(".half.mine .mini")
             bx = m.bounding_box(); pg.mouse.move(bx["x"] + 10, bx["y"] + 10); pg.mouse.down(); pg.wait_for_timeout(650); pg.mouse.up(); pg.wait_for_selector(".carousel"); pg.wait_for_timeout(300); pg.screenshot(path=out + "/5 Battlefield card.png")
