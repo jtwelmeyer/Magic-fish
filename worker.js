@@ -63,8 +63,10 @@ async function boot() {
   return true;
 }
 
-function start({ names, decks, life, seed, modes }) {
+function start({ names, decks, life, seed, modes, stackStops }) {
   seats = modes; millMemo = null; milledAcc = {}; botNoPay.clear(); botUsed.clear(); botLast = null;
+  // games saved before stack stops existed replay without them, so they land where they were
+  opts.showStack = !!stackStops; seenStack.clear();
   autoLog = [];
   turnOwner = {};
   stoppedMain = "";
@@ -273,6 +275,7 @@ function autoAnswer(inp, gv, seat, mode, repeatedPay) {
 const pt0 = (gv) => playerTurn(gv);
 // Run the game forward until a human seat has a real decision, or the game ends.
 const recent = [];
+const seenStack = new Set(); // stack items already shown to the player
 let lastSig = "", sameCount = 0;
 function advance() {
   let lastPay = null;
@@ -309,7 +312,10 @@ function advance() {
         if (firstMain) stoppedMain = seat + ":" + gv.turn;
         // Your own main phases always wait for you: the turn moves on only when you press
         // Combat or End turn, never because nothing in hand is castable right now.
-        const quiet = firstMain ? false : gv.stack.length
+        // Anything new on the stack (your spells and triggers too, and every opponent's) stops
+        // here once, so you see it and what it does before it resolves.
+        const fresh = opts.showStack !== false && gv.stack.some((s) => !seenStack.has(s.id));
+        const quiet = firstMain || fresh ? false : gv.stack.length
           ? real.length === 0 || gv.stack.every((s) => s.controllerId === mine)
           : !main;
         if (quiet && !floating) {
@@ -317,6 +323,7 @@ function advance() {
           continue;
         }
       }
+      for (const s of gv.stack) seenStack.add(s.id);
       return { seat, state: view.state, prompt: view.prompt, over: false, log: autoLog.splice(0), playerTurn: pt, milled: takeMilled() };
     }
     const key = inp.type === "payManaCost" ? seat + ":" + inp.cardId : null;

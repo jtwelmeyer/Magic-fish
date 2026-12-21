@@ -220,7 +220,7 @@ async function freeMulligan() {
     let res = null, seed = st.seed;
     for (let k = 0; k < 30; k++) {
       seed = Math.floor(Math.random() * 2000000000) + 1;
-      res = await call("start", { names: st.names, decks, life: st.life, seed, modes: st.modes });
+      res = await call("start", { names: st.names, decks, life: st.life, seed, modes: st.modes, stackStops: !!st.stackStops });
       if (res.state && res.state.gameView.activePlayerId === first) break;
     }
     saved = { start: { ...st, seed }, fullControl: saved.fullControl, events: [], freeMull: true };
@@ -258,8 +258,8 @@ async function startGame() {
     deckOf = chosen.map((c) => c.def.name);
     handOrder = []; tray = null; votedNow = {}; sheetIdx = 0;
     await call("options", { fullControl });
-    cur = await call("start", { names, decks: chosen.map((c, i) => buildDeck(c.def, names[i])), life: 40, seed, modes: chosen.map((c) => c.mode) });
-    saved = { start: { names, deckNames: deckOf, life: 40, seed, modes }, fullControl, events: [] };
+    cur = await call("start", { names, decks: chosen.map((c, i) => buildDeck(c.def, names[i])), life: 40, seed, modes: chosen.map((c) => c.mode), stackStops: true });
+    saved = { start: { names, deckNames: deckOf, life: 40, seed, modes, stackStops: true }, fullControl, events: [] };
     takeLog();
     saveGame();
   } catch (e) {
@@ -281,7 +281,7 @@ async function resumeGame(g) {
     const defs = st.deckNames.map((n) => DECKS.find((d) => d.name === n));
     if (defs.some((d) => !d)) throw new Error("A deck in the saved game no longer exists.");
     modes = st.modes; deckOf = st.deckNames; fullControl = !!g.fullControl;
-    const res = await call("replay", { start: { names: st.names, decks: defs.map((d, i) => buildDeck(d, st.names[i])), life: st.life, seed: st.seed, modes: st.modes }, fullControl: g.fullControl, events: g.events });
+    const res = await call("replay", { start: { names: st.names, decks: defs.map((d, i) => buildDeck(d, st.names[i])), life: st.life, seed: st.seed, modes: st.modes, stackStops: !!st.stackStops }, fullControl: g.fullControl, events: g.events });
     for (const ev of g.events) if (ev.opt) fullControl = !!ev.opt.fullControl;
     cur = res; saved = { start: st, fullControl: g.fullControl, events: g.events.slice(0, res.replayed) };
     handOrder = g.handOrder || []; tray = null; log = g.log || []; votedNow = g.votedNow || {}; sheetIdx = 0;
@@ -749,7 +749,7 @@ async function untapCard(c) {
   try {
     const defs = st.deckNames.map((n) => DECKS.find((d) => d.name === n));
     const events = saved.events.slice(0, i);
-    let res = await call("replay", { start: { names: st.names, decks: defs.map((d, j) => buildDeck(d, st.names[j])), life: st.life, seed: st.seed, modes: st.modes }, fullControl: saved.fullControl, events });
+    let res = await call("replay", { start: { names: st.names, decks: defs.map((d, j) => buildDeck(d, st.names[j])), life: st.life, seed: st.seed, modes: st.modes, stackStops: !!st.stackStops }, fullControl: saved.fullControl, events });
     if (res.diverged) throw new Error("replay diverged");
     saved.events = events;
     for (const id of redo) {
