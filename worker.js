@@ -345,6 +345,7 @@ function replay({ start: startArgs, fullControl, events }) {
   let done = 0;
   for (const ev of events) {
     if (ev.opt) { Object.assign(opts, ev.opt); done++; continue; }
+    if (ev.companion) { res = companionToHand(ev.companion); done++; continue; }
     if (!res.prompt || res.prompt.input.type !== ev.type) return Object.assign(res, { replayed: done, diverged: true, milled: {} });
     game.manabrewRespond(res.seat, res.prompt.promptId, { type: ev.type, output: ev.output });
     res = advance();
@@ -353,6 +354,12 @@ function replay({ start: startArgs, fullControl, events }) {
   return Object.assign(res, { replayed: done, diverged: false, milled: {} });
 }
 
+// A companion comes into the game from outside it: the engine builds it from its card face and
+// puts it in its owner's hand (it has no Commander-game sideboard to take it from).
+function companionToHand({ seat, face }) {
+  game.createCustomCard({ draft: { layout: "single", faces: [face] }, playerIndex: seat, zoneName: "hand" });
+  return advance();
+}
 function respond({ seat, promptId, type, output }) {
   game.manabrewRespond(seat, promptId, { type, output });
   return advance();
@@ -370,6 +377,7 @@ self.onmessage = async (ev) => {
     else if (cmd === "refresh") result = clean(advance());
     else if (cmd === "replay") result = clean(replay(args));
     else if (cmd === "options") { Object.assign(opts, args); result = true; }
+    else if (cmd === "companion") result = clean(companionToHand(args));
     else throw new Error("Unknown request " + cmd);
     post({ id, ok: true, result });
   } catch (e) {

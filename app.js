@@ -371,6 +371,30 @@ const planBase = () => (gv().activePlayerId === me() ? Math.max(1, turnsOf(me())
 const humans = () => modes.filter((m) => m === "human").length;
 const playerName = (seat) => (gv().players[seat] || {}).name || "Seat " + (seat + 1);
 const playerById = (id) => gv().players.find((p) => p.id === id);
+// Putting the companion into your hand: once per game, as a sorcery (your main phase, empty
+// stack). The engine can't charge the {3}, so tap three mana sources for it yourself first.
+function companionActions(c) {
+  if (c.ownerId !== me()) return null;
+  const g = gv(); const used = compOut(c.ownerId);
+  const sorcery = g.activePlayerId === me() && /^main/.test(g.step) && !g.stack.length && cur.prompt && cur.prompt.input.type === "chooseAction";
+  if (used) return h("div", { class: "list" }, h("button", { class: "btn", disabled: true }, "Already put into your hand this game"));
+  return h("div", { class: "list" }, h("button", { class: "btn gold", disabled: !sorcery, onclick: () => slideAway(() => companionToHand(c)) }, "Put into hand", h("span", null, " — ", mana("{3}"))),
+    h("div", { class: "muted small" }, sorcery ? "Tap three mana sources to pay first — the app can't charge it." : "Only in your main phase with the stack empty."));
+}
+async function companionToHand(c) {
+  const d = CARDS[c.identity.name] || c;
+  const face = { name: d.identity.name, manaCost: d.manaCost, typeLine: d.typeLine, oracleText: d.text || d.oracleText, text: d.text || d.oracleText, power: d.power, toughness: d.toughness, types: d.types, subtypes: d.subtypes, supertypes: d.supertypes };
+  const seat = Number(String(c.ownerId).replace("player-", ""));
+  busy = true; render();
+  try {
+    const res = await call("companion", { seat, face });
+    cur = res;
+    saved.events.push({ companion: { seat, face } });
+    log.push(`${playerName(seat)} — put ${d.identity.name} into hand from outside the game`);
+    saveGame();
+  } catch (e) { toastMsg = "Could not bring the companion in: " + String(e.message || e); }
+  busy = false; render();
+}
 // A deck's companion starts outside the game. The rules engine has no way to take one in a
 // Commander game, so the app shows it in the command zone, beside the commander, to look at.
 const compCache = new Map(); // one object per game and seat, so lists can find it again
@@ -385,8 +409,9 @@ function makeCompanion(owner) {
   const d = dn && DECKS.find((x) => x.name === dn); const n = d && d.companion; const base = n && (CARDS[n] || engineCard(n));
   return base ? { ...base, id: "companion-" + owner, zone: "command", ownerId: owner, controllerId: owner, visibility: "public", isCompanion: true, counters: {}, tapped: false } : null;
 }
-function zoneCards(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); const cs = z ? z.cards : []; const comp = zone === "command" && companionCard(owner); return comp ? [...cs, comp] : cs; }
-function zoneCount(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); return (z ? z.count : 0) + (zone === "command" && companionCard(owner) ? 1 : 0); }
+const compOut = (owner) => !!(saved && saved.events && saved.events.some((e) => e.companion && "player-" + e.companion.seat === owner));
+function zoneCards(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); const cs = z ? z.cards : []; const comp = zone === "command" && !compOut(owner) && companionCard(owner); return comp ? [...cs, comp] : cs; }
+function zoneCount(zone, owner) { const z = gv().zones.find((x) => x.zone === zone && x.ownerId === owner); return (z ? z.count : 0) + (zone === "command" && !compOut(owner) && companionCard(owner) ? 1 : 0); }
 function allVisible() { const m = new Map(); for (const z of gv().zones) for (const c of z.cards) if (c.visibility !== "hidden") m.set(c.id, c); return m; }
 function battlefieldOf(pid) { const out = []; for (const z of gv().zones) if (z.zone === "battlefield") for (const c of z.cards) if (c.visibility !== "hidden" && c.controllerId === pid) out.push(c); return out; }
 function nameOf(id) {
@@ -566,6 +591,7 @@ function bigCard(c, o = {}) {
     img);
 }
 function cardActions(c) {
+  if (c.isCompanion) return companionActions(c);
   const acts = cur.prompt && cur.prompt.input.type === "payManaCost" ? tapActs(c) : actionsFor(c.id).filter((a) => !cantPay.has(a.cardId + ":" + gv().turn + ":" + gv().step));
   if (acts.length) return h("div", { class: "list" }, acts.map((a) => h("button", { class: "btn gold", onclick: () => slideAway(() => answer({ type: "act", actionId: a.id }, actionLabel(a))) }, mana(actionLabel(a)), a.cost ? h("span", null, " — ", mana(a.cost)) : null)));
   // Nothing offered: show the button anyway, greyed, with the reason, so it is clear why.
