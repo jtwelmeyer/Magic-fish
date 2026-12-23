@@ -914,10 +914,12 @@ function renderTable() {
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Previous opponent", onclick: () => { oppIdx = (oppIdx + opps.length - 1) % opps.length; render(); } }, "‹") : h("span", { class: "nav" }),
     h("div", { class: "who" + (o && o.id === g.activePlayerId ? " turn" : "") + (o && pickInfo() && pickInfo().cands.has(o.id) ? " tgt" : ""), onclick: () => { const p = pickInfo(); if (o && p && p.cands.has(o.id)) p.pick(o.id); } }, o ? [h("b", { class: "nmx", style: (() => { const ci = combatInfo(); const col = ci && ci.color.get(o.id); return col ? `box-shadow:inset 0 -4px 0 ${col};padding:0 4px` : null; })() }, o.name), h("span", { class: "stat" }, `${o.life} life · ${zoneCount("hand", o.id)} in hand · ${zoneCount("library", o.id)} in library`, pool(o))] : ""),
     opps.length > 1 ? h("button", { class: "nav", "aria-label": "Next opponent", onclick: () => { oppIdx = (oppIdx + 1) % opps.length; render(); } }, "›") : h("span", { class: "nav" }),
+    // the dev pane drops down over the opponent's side in any game
+    h("button", { class: "btn ghost menu devbtn" + (devDrop ? " on" : ""), onclick: () => { devDrop = !devDrop; render(); }, "aria-label": "Dev pane" }, devDrop ? "Dev ▴" : "Dev ▾"),
     h("button", { class: "btn ghost menu", onclick: openMenu, "aria-label": "Menu" }, "☰"));
   const stack = g.stack.length ? stackPane(g) : null;
   const panel = renderPanel();
-  const dev = isGoldfish();
+  const dev = isGoldfish() || devDrop;
   const stage = h("div", { class: "stage" },
     dev ? devPanel() : o ? half(o.id, true) : null,
     dev && devWide() ? null : h("div", { class: "divider" }),
@@ -1053,6 +1055,7 @@ function renderPanel() {
 // 1,000-hand lab whose report can be copied.
 let DEVTAGS = {};
 let devTab = "odds";
+let devDrop = false; // the dev pane over the opponent's side, outside goldfish games
 let labResult = null;
 const isGoldfish = () => modes.length >= 2 && modes.filter((m) => m === "human").length === 1 && modes.every((m) => m === "human" || m === "passive");
 let deckCtxName = null; // set briefly to score another deck with the same tools
@@ -1776,6 +1779,16 @@ function labLists() {
     ins = ins.sort((a, b) => b[0] - a[0] || a[1].localeCompare(b[1])).map((x) => x[1]);
   }
   const shown = ins.slice(0, 150);
+  // shown grouped: card type, then mana value low to high, then name
+  const TYPES = ["Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment", "Land"];
+  const typeOf = (n) => { const t = cardInfo(n).type || ""; return TYPES.find((x) => new RegExp("\\b" + x + "\\b").test(t.split(" // ")[0])) || "Other"; };
+  const grouped = (list, mk) => { const out = []; let last = null;
+    const ord = (n) => { const i = TYPES.indexOf(typeOf(n)); return i < 0 ? 99 : i; };
+    for (const n of list.slice().sort((x, y) => ord(x) - ord(y) || cardInfo(x).cmc - cardInfo(y).cmc || x.localeCompare(y))) {
+      const t = typeOf(n); if (t !== last) { out.push(h("div", { class: "bgrp" }, t)); last = t; }
+      out.push(mk(n));
+    }
+    return out; };
   const tile = (n, on, fn, mark) => h("div", { class: "btile" + (on ? " on" : "") }, nameTile(n, fn, on ? "sel" : ""), on ? h("span", { class: "bmark" }, mark) : null);
   const search = h("input", { class: "search", type: "search", placeholder: "Search", value: labQuery,
     oninput: (e) => { labQuery = e.target.value; clearTimeout(labLists.t); labLists.t = setTimeout(() => { render(); const x = document.querySelector(".swaplists .search"); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }, 300); } });
@@ -1789,9 +1802,9 @@ function labLists() {
       h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Deck"), h("span", null, `${sw.out.length}${slotsOut ? " of " + slotsOut : ""} · ${outs.length} shown`)), tagLine(downs, "▼")),
       h("div", { class: "bhead" }, h("div", { class: "striphead" }, h("b", null, "Swap"), h("span", null, COLL ? `${sw.in.length}${slotsIn ? " of " + slotsIn : ""} · ${ins.length} found` : "loading…")), tagLine(ups, "▲"), search, filterBtn, labFiltersOpen ? quickFilters() : null)),
     h("div", { class: "bcol", "data-keep": "lab-deck" },
-      h("div", { class: "bgrid" }, outs.map((n) => tile(n, sw.out.includes(n), () => { toggleIn(sw.out, n); render(); }, "OUT")))),
+      h("div", { class: "bgrid" }, grouped(outs, (n) => tile(n, sw.out.includes(n), () => { toggleIn(sw.out, n); render(); }, "OUT")))),
     h("div", { class: "bcol", "data-keep": "lab-swap" },
-      h("div", { class: "bgrid" }, shown.map((n) => tile(n, sw.in.includes(n), () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, "IN")),
+      h("div", { class: "bgrid" }, grouped(shown, (n) => tile(n, sw.in.includes(n), () => { const sb = sideboards[name] || (sideboards[name] = { picks: [], hidden: [] }); if (!sb.picks.includes(n)) sb.picks.push(n); toggleIn(sw.in, n); render(); }, "IN")),
         ins.length > shown.length ? h("div", { class: "muted" }, `${ins.length - shown.length} more — narrow with roles or search`) : null)));
 }
 function openCompare() {
@@ -1888,6 +1901,22 @@ function simView() {
 
 // Swap lab, the simulator, and the odds workbench take the whole table; the rest share it with the board.
 const devWide = () => devTab === "strategy" || devTab === "lab" || devTab === "sim" || devTab === "combos" || (devTab === "odds" && devFilter.tags.size > 0);
+// ---- dev notes: quick notes during a game, stamped with the turn, kept per deck ----
+let devNotes = (() => { try { return JSON.parse(localStorage.getItem("magicfish.devnotes") || "{}") || {}; } catch (e) { return {}; } })();
+const saveNotes = () => { try { localStorage.setItem("magicfish.devnotes", JSON.stringify(devNotes)); } catch (e) {} };
+let noteDraft = "";
+function notesView() {
+  const { name } = devDeck(); const list = devNotes[name] || [];
+  const g = gv(); const turn = turnsOf(me()) || g.turn;
+  const add = () => { const t = noteDraft.trim(); if (!t) return; (devNotes[name] = devNotes[name] || []).unshift({ text: t, turn, step: g.step, at: Date.now(), vs: g.players.filter((p) => p.id !== me()).map((p) => p.name).join(", ") }); noteDraft = ""; saveNotes(); render(); };
+  return h("div", { class: "notes" },
+    h("textarea", { class: "notein", rows: 3, placeholder: "What happened, what to change…", value: noteDraft, oninput: (e) => { noteDraft = e.target.value; } }),
+    h("div", { class: "row" }, h("button", { class: "btn gold", onclick: add }, `Add note · T${turn}`)),
+    list.map((n, i) => h("div", { class: "noteitem" },
+      h("div", { class: "notemeta" }, h("span", null, `T${n.turn} ${STEP_SHORT[n.step] || n.step || ""}${n.vs ? " · vs " + n.vs : ""} · ${new Date(n.at).toLocaleDateString()}`),
+        h("button", { class: "gx", "aria-label": "Delete note", onclick: () => { list.splice(i, 1); saveNotes(); render(); } }, "✕")),
+      h("div", { class: "notetext" }, n.text))));
+}
 function devPanel() {
   needColl();
   const tab = (k, label) => h("button", { class: "devtab" + (devTab === k ? " on" : ""), onclick: () => { devTab = k; render(); } }, label);
@@ -1908,6 +1937,8 @@ function devPanel() {
     }
   } else if (devTab === "combos") {
     body = combosView();
+  } else if (devTab === "notes") {
+    body = notesView();
   } else if (devTab === "strategy") {
     body = strategyView();
   } else if (devTab === "sim") {
@@ -1924,7 +1955,7 @@ function devPanel() {
     h("button", { class: "btn gold", disabled: Math.abs(swapOf().in.length - swapOf().out.length) > 3 || !(swapOf().in.length || swapOf().out.length), onclick: () => { runCompare(); openCompare(); } }, "Compare"),
     swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: saveSwappedDeck }, "Save as deck") : null,
     swapOf().out.length || swapOf().in.length ? h("button", { class: "btn", onclick: () => { const s = swapOf(); s.out.length = 0; s.in.length = 0; s.auto = {}; intents[devDeck().name] = {}; saveIntent(); saveSide(); compare = null; render(); } }, "Clear") : null) : null;
-  return h("div", { class: "devpanel" + (devWide() ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab"), tab("sim", "Sim")), h("div", { class: "devbody", "data-keep": "dev-" + devTab }, body), labActs);
+  return h("div", { class: "devpanel" + (devWide() ? " wide" : "") }, h("div", { class: "devtabs" }, tab("odds", "Odds"), tab("notes", "Notes"), tab("combos", "Combos"), tab("strategy", "Strategy"), tab("lab", "Swap lab"), tab("sim", "Sim")), h("div", { class: "devbody", "data-keep": "dev-" + devTab }, body), labActs);
 }
 
 // ---------- slot performance (dev mode card view) ----------

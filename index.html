@@ -443,7 +443,7 @@ table.goals select{min-height:32px}
 .devbody>.swaplists{flex:1 1 auto;min-height:0;height:auto}
 .swaplists{grid-template-rows:auto minmax(0,1fr)!important}
 .swaplists .bcol{overflow-y:auto!important;min-height:0;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
-.devbody>.oddsgrid,.devbody>.labwrap{flex:0 1 auto;max-height:45%;overflow-y:auto}
+.devbody:has(.swaplists)>.oddsgrid,.devbody:has(.swaplists)>.labwrap{flex:0 1 auto;max-height:45%;overflow-y:auto}
 .devbody:has(.swaplists)>*{flex-shrink:0}
 .devbody:has(.swaplists)>.swaplists{flex-shrink:1}
 .swapbar{position:static}
@@ -494,6 +494,15 @@ table.goals select{min-height:32px}
 .stackbox.resolvedonly .rx{pointer-events:auto}
 .srctag{background:none;border:0;padding:0 0 0 6px;font:inherit;font-size:.7em;color:var(--gold);text-transform:none;letter-spacing:0;cursor:pointer;vertical-align:middle}
 .tag.comp{background:#3a3216;color:var(--gold)}
+.bgrp{font-size:12px;color:var(--gold);font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:6px 2px 2px;border-bottom:1px solid #34503f}
+.devbtn{min-width:0!important;width:auto!important;padding:0 10px!important;font-size:13px!important}
+.devbtn,.devbtn.on{background:transparent!important}
+.devbtn.on{border-color:var(--gold)!important;color:var(--gold)!important}
+.notes{display:flex;flex-direction:column;gap:8px}
+.notein{width:100%;box-sizing:border-box;background:var(--felt-3);color:var(--ink);border:1.5px solid #34503f;border-radius:8px;font:inherit;font-size:15px;padding:8px}
+.noteitem{border:1px solid #34503f;border-radius:8px;padding:6px 8px;background:var(--felt-2)}
+.notemeta{display:flex;justify-content:space-between;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.notetext{white-space:pre-wrap;font-size:14px;margin-top:2px}
 </style>
 </head>
 <body>
