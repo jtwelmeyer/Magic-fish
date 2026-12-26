@@ -7,6 +7,7 @@ A phone-first Magic: The Gathering Commander table for goldfishing a deck or pil
 - `index.html`, `app.js`, `worker.js`: the whole app. Static files, no server.
 - `engine/`: the Ironsmith rules engine (`ironsmith-wasm` 1.0.4 from npm); the WebAssembly file is gzipped and unpacked in the browser.
 - `data/`: decks and card text, built by `tools/build_data.py` from Forge `.dck` files and Scryfall's `oracle-cards.json`.
+- `data/collection.json`: the cards you own. After a new ManaBox export, refresh it with `tools/update_collection.py`. It counts binders and decks, not lists or tokens.
 - `tools/`: the ManaBox-to-Forge converter (`manabox_to_forge.py`, with `commanders.json`), the data builder and a headless test script.
 
 The page draws only what the engine reports and offers only the choices the engine says are legal.
